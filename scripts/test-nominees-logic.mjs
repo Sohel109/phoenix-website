@@ -302,3 +302,14 @@ test('FichesNommes : un onglet créé avant la citation reçoit l\'en-tête et l
     assert.ok(h.formats('FichesNommes').some((f) => f[0] === 'H:H' && f[1] === '@'));
     assert.equal(bureauMember(h, 'a1').profile.quote, '=Votez');
 });
+
+test('getNominees : renvoie les dates du vote, y compris quand le Bureau le prolonge', () => {
+    const h = fresh();
+    withPhotos(h, ['a1']);
+    const res = h.get('getNominees');
+    assert.deepEqual([res.opensOn, res.closesOn], ['2026-11-24', '2026-11-30']);
+    h.setNow('2026-12-02');
+    assert.equal(h.call('setVoteDates', { requesterId: 'd4', monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-07' }).success, true);
+    const extended = h.get('getNominees');
+    assert.deepEqual([extended.monthKey, extended.closesOn], ['2026-11', '2026-12-07']);
+});

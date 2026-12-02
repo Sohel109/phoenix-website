@@ -867,7 +867,9 @@ var VOTE_SHEETS = {
   votes: { name: 'Votes', headers: ['monthKey', 'voterId', 'candidateId', 'updatedAt'] },
   candidates: { name: 'VoteCandidats', headers: ['monthKey', 'userId'] },
   winners: { name: 'TuteurDuMois', headers: ['monthKey', 'userId', 'publishedAt'] },
-  profiles: { name: 'FichesNommes', headers: ['monthKey', 'userId', 'displayName', 'accomplishments', 'stats', 'photoFileId', 'updatedAt', 'quote'], textColumns: 'C:H' }
+  profiles: { name: 'FichesNommes', headers: ['monthKey', 'userId', 'displayName', 'accomplishments', 'stats', 'photoFileId', 'updatedAt', 'quote'], textColumns: 'C:H' },
+  // Dates du vote d'un mois choisies par le Bureau ; un mois absent garde ses 7 derniers jours.
+  dates: { name: 'DatesVote', headers: ['monthKey', 'opensOn', 'closesOn', 'updatedBy', 'updatedAt'], textColumns: 'B:C' }
 };
 
 function todayKeyParis() {
@@ -887,37 +889,69 @@ function dateKey(year, month, day) {
   return year + '-' + pad2(month) + '-' + pad2(day);
 }
 
-function voteWindowFor(todayKey) {
-  var y = parseInt(todayKey.substr(0, 4), 10);
-  var m = parseInt(todayKey.substr(5, 2), 10);
-  var d = parseInt(todayKey.substr(8, 2), 10);
+// Mois décalé de `delta` mois : monthShift('2026-12', 1) === '2027-01'.
+function monthShift(monthKey, delta) {
+  var y = parseInt(monthKey.substr(0, 4), 10);
+  var m = parseInt(monthKey.substr(5, 2), 10) - 1 + delta;
+  y += Math.floor(m / 12);
+  m = ((m % 12) + 12) % 12;
+  return y + '-' + pad2(m + 1);
+}
+
+// Dates par défaut du vote d'un mois : ses 7 derniers jours.
+function defaultVoteDates(monthKey) {
+  var y = parseInt(monthKey.substr(0, 4), 10);
+  var m = parseInt(monthKey.substr(5, 2), 10);
   var last = daysInMonth(y, m);
-  var opensDay = last - 6;
-  if (d >= opensDay) {
-    var ny = m === 12 ? y + 1 : y;
-    var nm = m === 12 ? 1 : m + 1;
-    return {
-      monthKey: y + '-' + pad2(m),
-      selectionMonthKey: y + '-' + pad2(m),
-      isOpen: true,
-      opensOn: dateKey(y, m, opensDay),
-      closesOn: dateKey(y, m, last),
-      nextOpensOn: dateKey(ny, nm, daysInMonth(ny, nm) - 6)
-    };
+  return { opensOn: dateKey(y, m, last - 6), closesOn: dateKey(y, m, last) };
+}
+
+// Dates du vote d'un mois : celles choisies par le Bureau (feuille DatesVote), sinon les 7 derniers jours.
+function voteDatesFor(monthKey, overrides) {
+  var o = overrides && overrides[monthKey];
+  return o ? { opensOn: o.opensOn, closesOn: o.closesOn } : defaultVoteDates(monthKey);
+}
+
+// overrides : { '2026-11': { opensOn, closesOn } }. Le vote d'un mois peut se prolonger sur le mois suivant.
+function voteWindowFor(todayKey, overrides) {
+  var cur = todayKey.substr(0, 7);
+  var prev = monthShift(cur, -1);
+  var next = monthShift(cur, 1);
+  var p = voteDatesFor(prev, overrides);
+  var c = voteDatesFor(cur, overrides);
+  var n = voteDatesFor(next, overrides);
+  function win(monthKey, dates, selectionMonthKey, isOpen, nextOpensOn) {
+    return { monthKey: monthKey, selectionMonthKey: selectionMonthKey, isOpen: isOpen,
+      opensOn: dates.opensOn, closesOn: dates.closesOn, nextOpensOn: nextOpensOn };
   }
-  var py = m === 1 ? y - 1 : y;
-  var pm = m === 1 ? 12 : m - 1;
-  var plast = daysInMonth(py, pm);
+  // Vote du mois précédent prolongé jusqu'à aujourd'hui.
+  if (todayKey >= p.opensOn && todayKey <= p.closesOn) return win(prev, p, prev, true, c.opensOn);
+  if (todayKey >= c.opensOn && todayKey <= c.closesOn) return win(cur, c, cur, true, n.opensOn);
+  // Vote du mois en cours déjà fermé (fermeture avancée) : le Bureau prépare celui du mois suivant.
+  if (todayKey > c.closesOn) return win(cur, c, next, false, n.opensOn);
   // Vote fermé : le Bureau prépare déjà le prochain (le mois en cours), alors que le décompte et la
   // publication portent encore sur le mois précédent.
-  return {
-    monthKey: py + '-' + pad2(pm),
-    selectionMonthKey: y + '-' + pad2(m),
-    isOpen: false,
-    opensOn: dateKey(py, pm, plast - 6),
-    closesOn: dateKey(py, pm, plast),
-    nextOpensOn: dateKey(y, m, opensDay)
-  };
+  return win(prev, p, cur, false, c.opensOn);
+}
+
+function isRealDateKey(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  var y = parseInt(value.substr(0, 4), 10);
+  var m = parseInt(value.substr(5, 2), 10);
+  var d = parseInt(value.substr(8, 2), 10);
+  return m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m);
+}
+
+// Dates choisies par le Bureau, par mois. Une ligne illisible est ignorée (le mois garde ses dates par défaut).
+function readVoteDateOverrides(rows) {
+  var out = {};
+  for (var i = 0; i < rows.length; i++) {
+    var monthKey = normalizeMonthKey(rows[i].cells[0]);
+    var opensOn = sessionDateText(rows[i].cells[1]);
+    var closesOn = sessionDateText(rows[i].cells[2]);
+    if (isRealDateKey(opensOn) && isRealDateKey(closesOn) && opensOn <= closesOn) out[monthKey] = { opensOn: opensOn, closesOn: closesOn };
+  }
+  return out;
 }
 
 // Google Sheets peut convertir "2026-10" en date : on accepte les deux formes.
@@ -980,7 +1014,7 @@ function voteFail(code, message) {
 
 function handleVoteAction(action, postData) {
   if (action !== 'getVoteData' && action !== 'castVote' && action !== 'withdrawVote' && action !== 'setVoteCandidate' && action !== 'publishWinner'
-      && action !== 'saveNomineeProfile' && action !== 'uploadNomineePhoto' && action !== 'removeNomineePhoto') {
+      && action !== 'saveNomineeProfile' && action !== 'uploadNomineePhoto' && action !== 'removeNomineePhoto' && action !== 'setVoteDates') {
     return null;
   }
   var claimedId = (action === 'castVote' || action === 'withdrawVote') ? postData.voterId : postData.requesterId;
@@ -1001,16 +1035,18 @@ function handleVoteAction(action, postData) {
       votes: getVoteSheet(VOTE_SHEETS.votes),
       candidates: getVoteSheet(VOTE_SHEETS.candidates),
       winners: getVoteSheet(VOTE_SHEETS.winners),
-      profiles: getVoteSheet(VOTE_SHEETS.profiles)
+      profiles: getVoteSheet(VOTE_SHEETS.profiles),
+      dates: getVoteSheet(VOTE_SHEETS.dates)
     };
     var users = readVoteUsers();
-    var win = voteWindowFor(todayKeyParis());
+    var overrides = readVoteDateOverrides(readVoteRows(sheets.dates));
+    var win = voteWindowFor(todayKeyParis(), overrides);
     var candidateRows = readVoteRows(sheets.candidates);
     // eligibleIds : candidats du vote de référence (votes, décompte, gagnant).
     // selectionIds : candidats du vote que le Bureau prépare (le même quand le vote est ouvert).
     var eligibleIds = readCandidateIds(candidateRows, win.monthKey, users);
     var selectionIds = readCandidateIds(candidateRows, win.selectionMonthKey, users);
-    var ctx = { users: users, win: win, sheets: sheets, eligibleIds: eligibleIds, selectionIds: selectionIds };
+    var ctx = { users: users, win: win, sheets: sheets, eligibleIds: eligibleIds, selectionIds: selectionIds, overrides: overrides };
 
     if (action === 'getVoteData') return voteGetData(ctx, postData);
     if (action === 'castVote') return voteCast(ctx, postData);
@@ -1019,6 +1055,7 @@ function handleVoteAction(action, postData) {
     if (action === 'saveNomineeProfile') return nomineeSave(ctx, postData);
     if (action === 'uploadNomineePhoto') return nomineeUploadPhoto(ctx, postData);
     if (action === 'removeNomineePhoto') return nomineeRemovePhoto(ctx, postData);
+    if (action === 'setVoteDates') return voteSetDates(ctx, postData);
     return votePublishWinner(ctx, postData);
   } catch (err) {
     return voteFail('error', err.toString());
@@ -1105,6 +1142,7 @@ function voteGetData(ctx, postData) {
     result.bureau = {
       counts: countList,
       selectionMonthKey: ctx.win.selectionMonthKey,
+      voteDates: voteEditableDates(ctx),
       members: ctx.users.map(function(u) {
         var selected = ctx.selectionIds.indexOf(u.id) !== -1;
         return { id: u.id, name: u.name, selected: selected, profile: selected ? (selectionProfiles[u.id] || null) : null };
@@ -1179,6 +1217,65 @@ function voteSetCandidate(ctx, postData) {
   }
   if (postData.selected && !alreadyThere) sheet.appendRow([ctx.win.selectionMonthKey, target.id]);
   if (!postData.selected) nomineeDeleteProfile(ctx, target.id);
+  return { success: true };
+}
+
+// Mois dont le Bureau peut changer les dates : le vote de référence (pour le rouvrir ou le prolonger) et celui qu'il prépare.
+function voteEditableDates(ctx) {
+  var months = [ctx.win.monthKey];
+  if (ctx.win.selectionMonthKey !== ctx.win.monthKey) months.push(ctx.win.selectionMonthKey);
+  return months.map(function(monthKey) {
+    var dates = voteDatesFor(monthKey, ctx.overrides);
+    return { monthKey: monthKey, opensOn: dates.opensOn, closesOn: dates.closesOn, custom: !!ctx.overrides[monthKey] };
+  });
+}
+
+function frenchDay(key) {
+  return key.substr(8, 2) + '/' + key.substr(5, 2) + '/' + key.substr(0, 4);
+}
+
+// Le Bureau choisit l'ouverture et la fermeture du vote d'un mois, ou revient aux 7 derniers jours (reset).
+function voteSetDates(ctx, postData) {
+  if (!voteIsBureau(ctx, postData.requesterId)) return voteFail('forbidden', 'Action réservée au Bureau.');
+  var monthKey = String(postData.monthKey || '');
+  if (monthKey !== ctx.win.monthKey && monthKey !== ctx.win.selectionMonthKey) {
+    return voteFail('bad_request', 'Seules les dates du vote en cours ou du prochain vote peuvent être changées.');
+  }
+  var sheet = ctx.sheets.dates;
+  var rows = readVoteRows(sheet);
+  var existing = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (normalizeMonthKey(rows[i].cells[0]) === monthKey) existing.push(rows[i].sheetRow);
+  }
+  var now = new Date(nowMs()).toISOString();
+  if (postData.reset === true) {
+    // De bas en haut : supprimer une ligne décale les suivantes.
+    for (var r = existing.length - 1; r >= 0; r--) sheet.deleteRow(existing[r]);
+    return { success: true };
+  }
+  var opensOn = postData.opensOn;
+  var closesOn = postData.closesOn;
+  if (!isRealDateKey(opensOn) || !isRealDateKey(closesOn)) return voteFail('bad_request', 'Dates invalides.');
+  if (opensOn > closesOn) return voteFail('bad_request', "La fermeture doit être le même jour que l'ouverture ou après.");
+  if (opensOn.substr(0, 7) !== monthKey) return voteFail('bad_request', "Le vote d'un mois doit s'ouvrir pendant ce mois.");
+  var prev = voteDatesFor(monthShift(monthKey, -1), ctx.overrides);
+  var next = voteDatesFor(monthShift(monthKey, 1), ctx.overrides);
+  if (opensOn <= prev.closesOn) {
+    return voteFail('overlap', "Le vote précédent n'est fermé que le " + frenchDay(prev.closesOn) + " : ouvrez celui-ci après.");
+  }
+  if (closesOn >= next.opensOn) {
+    return voteFail('overlap', "Le vote suivant s'ouvre le " + frenchDay(next.opensOn) + ' : fermez celui-ci avant.');
+  }
+  if (existing.length > 0) {
+    var row = existing[existing.length - 1];
+    sheet.getRange(row, 2).setValue(opensOn);
+    sheet.getRange(row, 3).setValue(closesOn);
+    sheet.getRange(row, 4).setValue(String(postData.requesterId));
+    sheet.getRange(row, 5).setValue(now);
+    for (var d = existing.length - 2; d >= 0; d--) sheet.deleteRow(existing[d]);
+  } else {
+    sheet.appendRow([monthKey, opensOn, closesOn, String(postData.requesterId), now]);
+  }
   return { success: true };
 }
 
@@ -1469,7 +1566,8 @@ function getPublicNominees() {
   var months = {};
   for (var i = 0; i < profileRows.length; i++) months[normalizeMonthKey(profileRows[i].cells[0])] = true;
   // Un mois n'est montré qu'une fois son vote ouvert : avant, le Bureau prépare encore la liste.
-  var lastOpened = voteWindowFor(todayKeyParis()).monthKey;
+  var overrides = readVoteDateOverrides(readVoteRowsIfAny(VOTE_SHEETS.dates));
+  var lastOpened = voteWindowFor(todayKeyParis(), overrides).monthKey;
   var keys = Object.keys(months).sort().reverse();
   for (var k = 0; k < keys.length; k++) {
     var monthKey = keys[k];
@@ -1494,9 +1592,12 @@ function getPublicNominees() {
       if ((a.userId === winnerId) !== (b.userId === winnerId)) return a.userId === winnerId ? -1 : 1;
       return order[a.userId] - order[b.userId];
     });
+    var dates = voteDatesFor(monthKey, overrides);
     return {
       success: true,
       monthKey: monthKey,
+      opensOn: dates.opensOn,
+      closesOn: dates.closesOn,
       nominees: list.map(function(p) {
         var out = publicNomineeProfile(p);
         out.isWinner = p.userId === winnerId;

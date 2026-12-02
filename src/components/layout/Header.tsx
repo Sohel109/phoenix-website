@@ -9,7 +9,7 @@ import { usePublicNominees } from '../../hooks/usePublicNominees';
 export function Header() {
     const location = useLocation();
     const { currentUser } = usePlanning();
-    // Pastille sur le lien « Tuteur du mois » pendant les 7 jours du vote.
+    // Pastille sur le lien « Tuteur du mois » pendant le vote.
     const voteLive = usePublicNominees().spotlight?.kind === 'vote';
     const [isScrolled, setIsScrolled] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);

@@ -164,3 +164,17 @@ test('parseNomineeProfile : citation absente (ancien script) donne une chaîne v
     assert.equal(parseNomineeProfile(PROFILE).quote, '');
     assert.equal(parseNomineeProfile({ ...PROFILE, quote: 'Votez !' }).quote, 'Votez !');
 });
+
+test('nomineeSpotlight : suit les dates choisies par le Bureau (vote prolongé jusqu\'au 7 décembre)', () => {
+    const extended = { ...NOV, opensOn: '2026-11-24', closesOn: '2026-12-07' };
+    const s = nomineeSpotlight(extended, '2026-12-02');
+    assert.equal(s.kind, 'vote');
+    assert.equal(s.closesOn, '2026-12-07');
+    assert.equal(nomineeSpotlight(extended, '2026-12-08'), null);
+});
+
+test('parseNominees : garde les dates du vote quand le script les envoie', () => {
+    const raw = { success: true, monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-07', nominees: [] };
+    assert.deepEqual(parseNominees(raw), { monthKey: '2026-11', nominees: [], opensOn: '2026-11-24', closesOn: '2026-12-07' });
+    assert.deepEqual(parseNominees({ success: true, monthKey: '2026-11', nominees: [] }), { monthKey: '2026-11', nominees: [] });
+});

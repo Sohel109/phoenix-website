@@ -404,7 +404,17 @@ export interface VoteData {
         selectionMonthKey: string;
         /** `profile` : fiche du vote en préparation (null si pas nommé ou pas encore remplie). */
         members: { id: string; name: string; selected: boolean; profile: NomineeProfile | null }[];
+        /** Dates modifiables : vote de référence puis vote en préparation. Absent avec un script d'avant ce réglage. */
+        voteDates?: VoteDates[];
     };
+}
+
+export interface VoteDates {
+    monthKey: string;
+    opensOn: string;
+    closesOn: string;
+    /** Vrai quand le Bureau a choisi ces dates, faux pour les 7 derniers jours du mois. */
+    custom: boolean;
 }
 
 export interface ChildrenSummaryChild {
@@ -612,6 +622,16 @@ export async function withdrawVoteApi(voterId: string, token: string): Promise<{
 
 export async function setVoteCandidateApi(requesterId: string, userId: string, selected: boolean, token: string): Promise<{ success: boolean; message: string; code?: string }> {
     const { success, message, code } = await postVoteAction({ action: 'setVoteCandidate', requesterId, userId, selected, token });
+    return { success, message, code };
+}
+
+/** Le Bureau change les dates du vote d'un mois, ou revient aux 7 derniers jours (`reset`). */
+export async function setVoteDatesApi(
+    requesterId: string,
+    dates: { monthKey: string; opensOn: string; closesOn: string } | { monthKey: string; reset: true },
+    token: string,
+): Promise<{ success: boolean; message: string; code?: string }> {
+    const { success, message, code } = await postVoteAction({ action: 'setVoteDates', requesterId, ...dates, token });
     return { success, message, code };
 }
 

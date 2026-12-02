@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Award, Camera, EyeOff, FileText } from 'lucide-react';
-import { publishWinnerApi, setVoteCandidateApi } from '../../data/planningData';
-import type { VoteData } from '../../data/planningData';
+import { Award, CalendarDays, Camera, EyeOff, FileText } from 'lucide-react';
+import { publishWinnerApi, setVoteCandidateApi, setVoteDatesApi } from '../../data/planningData';
+import type { VoteData, VoteDates } from '../../data/planningData';
 import { NomineeProfileEditor } from './NomineeProfileEditor';
 
 interface VoteBureauPanelProps {
@@ -18,6 +18,95 @@ function formatMonthLabel(monthKey: string): string {
     return new Date(y, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 }
 
+function formatDayLabel(key: string): string {
+    const [y, m, d] = key.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+/** Dernier jour du mois suivant : un vote peut se prolonger jusque-là au plus. */
+function lastDayOfNextMonth(monthKey: string): string {
+    const [y, m] = monthKey.split('-').map(Number);
+    const end = new Date(y, m + 1, 0);
+    return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+}
+
+interface VoteDatesRowProps {
+    dates: VoteDates;
+    isCurrent: boolean;
+    isOpen: boolean;
+    busy: boolean;
+    onSave: (opensOn: string, closesOn: string) => void;
+    onReset: () => void;
+}
+
+function VoteDatesRow({ dates, isCurrent, isOpen, busy, onSave, onReset }: VoteDatesRowProps) {
+    const [opensOn, setOpensOn] = useState(dates.opensOn);
+    const [closesOn, setClosesOn] = useState(dates.closesOn);
+    const changed = opensOn !== dates.opensOn || closesOn !== dates.closesOn;
+    const valid = Boolean(opensOn && closesOn && opensOn <= closesOn);
+    const status = isCurrent ? (isOpen ? 'en cours' : 'terminé') : 'à venir';
+    const inputClass = 'px-3 py-2 rounded-xl bg-[#1F0422]/70 text-white border border-[#6F2B75]/40 text-sm [color-scheme:dark] disabled:opacity-60';
+    const idBase = `vote-dates-${dates.monthKey}`;
+
+    return (
+        <li className="py-3 first:pt-0 last:pb-0">
+            <p className="text-sm text-white font-bold mb-1">
+                Vote de {formatMonthLabel(dates.monthKey)} <span className="font-normal text-[#ECDDFD]/70">({status})</span>
+            </p>
+            <p className="text-xs text-[#ECDDFD]/70 mb-3">
+                Du {formatDayLabel(dates.opensOn)} au {formatDayLabel(dates.closesOn)} inclus
+                {dates.custom ? ', dates choisies par le Bureau.' : ' : les 7 derniers jours du mois, par défaut.'}
+            </p>
+            <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                <label className="flex flex-col gap-1 text-xs text-[#ECDDFD]/80" htmlFor={`${idBase}-open`}>
+                    Ouverture
+                    <input
+                        id={`${idBase}-open`}
+                        type="date"
+                        value={opensOn}
+                        min={`${dates.monthKey}-01`}
+                        max={closesOn || undefined}
+                        disabled={busy}
+                        onChange={(e) => setOpensOn(e.target.value)}
+                        className={inputClass}
+                    />
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-[#ECDDFD]/80" htmlFor={`${idBase}-close`}>
+                    Fermeture (incluse)
+                    <input
+                        id={`${idBase}-close`}
+                        type="date"
+                        value={closesOn}
+                        min={opensOn || undefined}
+                        max={lastDayOfNextMonth(dates.monthKey)}
+                        disabled={busy}
+                        onChange={(e) => setClosesOn(e.target.value)}
+                        className={inputClass}
+                    />
+                </label>
+                <button
+                    type="button"
+                    disabled={busy || !changed || !valid}
+                    onClick={() => onSave(opensOn, closesOn)}
+                    className={`${buttonClass} btn-phoenix-gradient text-white border-transparent`}
+                >
+                    Enregistrer
+                </button>
+                {dates.custom && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onReset}
+                        className={`${buttonClass} bg-[#1F0422]/70 text-[#ECDDFD]/80 hover:bg-[#6F2B75]/40 hover:text-white border-[#6F2B75]/40`}
+                    >
+                        Dates par défaut
+                    </button>
+                )}
+            </div>
+        </li>
+    );
+}
+
 const cardClass = 'p-6 rounded-2xl bg-[#2D0A32]/90 border border-[#6F2B75]/40 backdrop-blur-md shadow-soft-lg';
 const buttonClass =
     'px-5 py-2.5 rounded-full font-school text-xs uppercase tracking-wider transition-all border disabled:opacity-60';
@@ -26,20 +115,22 @@ export function VoteBureauPanel({ data, requesterId, token, onChanged, disabled 
     const [working, setWorking] = useState(false);
     const busy = working || disabled;
     const [error, setError] = useState<string | null>(null);
+    const [datesError, setDatesError] = useState<string | null>(null);
     const [choice, setChoice] = useState('');
     const [editingId, setEditingId] = useState<string | null>(null);
 
     if (!data.bureau) return null;
-    const { counts, members } = data.bureau;
+    const { counts, members, voteDates } = data.bureau;
     const totalVotes = counts.reduce((sum, c) => sum + c.count, 0);
     const selectedCount = members.filter((m) => m.selected).length;
     const selectedWinner = choice || data.winner?.userId || counts[0]?.userId || '';
 
-    const run = async (action: () => Promise<{ success: boolean; message: string }>) => {
+    const run = async (action: () => Promise<{ success: boolean; message: string }>, showError: (m: string | null) => void = setError) => {
         setWorking(true);
         setError(null);
+        setDatesError(null);
         const result = await action();
-        if (!result.success) setError(result.message);
+        if (!result.success) showError(result.message);
         await onChanged();
         setWorking(false);
     };
@@ -52,6 +143,33 @@ export function VoteBureauPanel({ data, requesterId, token, onChanged, disabled 
                     Réservé au Bureau : les électeurs ne voient pas ces informations
                 </h2>
             </div>
+
+            {voteDates && voteDates.length > 0 && (
+                <div className={cardClass}>
+                    <h3 className="text-white font-bold tracking-wide mb-1 flex items-center gap-2">
+                        <CalendarDays size={16} className="text-[#EC602B]" />
+                        Dates du vote
+                    </h3>
+                    <p className="text-[#ECDDFD]/70 text-xs mb-4">
+                        Le vote peut se prolonger sur le mois suivant, sans chevaucher le vote d'après. Les votes déjà faits sont gardés.
+                    </p>
+                    <ul className="divide-y divide-[#6F2B75]/30">
+                        {voteDates.map((d) => (
+                            <VoteDatesRow
+                                // Nouvelle clé quand les dates enregistrées changent : les champs repartent des valeurs du serveur.
+                                key={`${d.monthKey}-${d.opensOn}-${d.closesOn}`}
+                                dates={d}
+                                isCurrent={d.monthKey === data.monthKey}
+                                isOpen={data.isOpen}
+                                busy={busy}
+                                onSave={(opensOn, closesOn) => void run(() => setVoteDatesApi(requesterId, { monthKey: d.monthKey, opensOn, closesOn }, token), setDatesError)}
+                                onReset={() => void run(() => setVoteDatesApi(requesterId, { monthKey: d.monthKey, reset: true }, token), setDatesError)}
+                            />
+                        ))}
+                    </ul>
+                    {datesError && <p role="alert" className="text-sm text-red-300 mt-3">{datesError}</p>}
+                </div>
+            )}
 
             <div className={cardClass}>
                 <h3 className="text-white font-bold tracking-wide mb-1">Décompte</h3>

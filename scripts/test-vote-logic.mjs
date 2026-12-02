@@ -433,3 +433,67 @@ test('withdrawVote fonctionne aussi quand Sheets a converti la clé du mois en d
     assert.equal(h.call('getVoteData', { requesterId: 'a1' }).myVote, null);
     assert.equal(h.sheet('Votes').length, 1);
 });
+
+// ─── Dates du vote choisies par le Bureau ─────────────────────────────────────
+
+const setDates = (h, body, requesterId = 'd4') => h.call('setVoteDates', { requesterId, ...body });
+
+test('setVoteDates : le Bureau rouvre le vote de novembre jusqu\'au 7 décembre, les votes déjà faits restent', () => {
+    const h = fresh({ now: '2026-11-25' });
+    assert.equal(h.call('castVote', { voterId: 'a1', candidateId: 'b2' }).success, true);
+    h.setNow('2026-12-02');
+    assert.equal(h.call('getVoteData', { requesterId: 'a1' }).isOpen, false);
+
+    assert.equal(setDates(h, { monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-07' }).success, true);
+    const data = h.call('getVoteData', { requesterId: 'd4' });
+    assert.deepEqual([data.monthKey, data.isOpen, data.closesOn, data.nextOpensOn], ['2026-11', true, '2026-12-07', '2026-12-25']);
+    assert.equal(data.myVote, null);
+    assert.equal(data.bureau.counts.find((c) => c.userId === 'b2').count, 1);
+    assert.deepEqual(plain(data.bureau.voteDates), [{ monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-07', custom: true }]);
+    assert.equal(h.call('castVote', { voterId: 'c3', candidateId: 'b2' }).success, true);
+
+    h.setNow('2026-12-08');
+    const after = h.call('getVoteData', { requesterId: 'd4' });
+    assert.deepEqual([after.monthKey, after.isOpen, after.bureau.selectionMonthKey], ['2026-11', false, '2026-12']);
+    assert.equal(after.bureau.counts.find((c) => c.userId === 'b2').count, 2);
+});
+
+test('setVoteDates : réservé au Bureau, mois et dates vérifiés', () => {
+    const h = fresh({ now: '2026-12-02' });
+    assert.equal(setDates(h, { monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-07' }, 'a1').code, 'forbidden');
+    assert.equal(setDates(h, { monthKey: '2026-10', opensOn: '2026-10-24', closesOn: '2026-10-31' }).code, 'bad_request');
+    assert.equal(setDates(h, { monthKey: '2026-11', opensOn: '2026-11-31', closesOn: '2026-12-07' }).code, 'bad_request');
+    assert.equal(setDates(h, { monthKey: '2026-11', opensOn: '2026-11-28', closesOn: '2026-11-25' }).code, 'bad_request');
+    assert.equal(setDates(h, { monthKey: '2026-12', opensOn: '2027-01-02', closesOn: '2027-01-05' }).code, 'bad_request');
+    // Novembre ne peut pas mordre sur le vote de décembre (25 décembre par défaut).
+    assert.equal(setDates(h, { monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-25' }).code, 'overlap');
+    // Décembre ne peut pas s'ouvrir avant la fermeture de novembre.
+    assert.equal(setDates(h, { monthKey: '2026-11', opensOn: '2026-11-24', closesOn: '2026-12-07' }).success, true);
+    assert.equal(setDates(h, { monthKey: '2026-12', opensOn: '2026-12-07', closesOn: '2026-12-20' }).code, 'bad_request');
+});
+
+test('setVoteDates : le prochain vote peut être avancé, puis remis aux 7 derniers jours', () => {
+    const h = fresh({ now: '2026-12-02' });
+    assert.equal(setDates(h, { monthKey: '2026-12', opensOn: '2026-12-15', closesOn: '2026-12-22' }).success, true);
+    assert.equal(h.call('getVoteData', { requesterId: 'd4' }).nextOpensOn, '2026-12-15');
+    h.setNow('2026-12-15');
+    const open = h.call('getVoteData', { requesterId: 'd4' });
+    assert.deepEqual([open.monthKey, open.isOpen, open.closesOn], ['2026-12', true, '2026-12-22']);
+    // Une seule ligne par mois, même après plusieurs changements.
+    assert.equal(setDates(h, { monthKey: '2026-12', opensOn: '2026-12-15', closesOn: '2026-12-23' }).success, true);
+    assert.equal(h.sheet('DatesVote').length, 2);
+    h.setNow('2026-12-24');
+    const closed = h.call('getVoteData', { requesterId: 'd4' });
+    assert.deepEqual([closed.monthKey, closed.isOpen, closed.bureau.selectionMonthKey, closed.nextOpensOn], ['2026-12', false, '2027-01', '2027-01-25']);
+    assert.equal(setDates(h, { monthKey: '2026-12', reset: true }).success, true);
+    const reset = h.call('getVoteData', { requesterId: 'd4' });
+    assert.deepEqual([reset.isOpen, reset.monthKey, reset.nextOpensOn], [false, '2026-11', '2026-12-25']);
+    assert.deepEqual(plain(reset.bureau.voteDates)[1], { monthKey: '2026-12', opensOn: '2026-12-25', closesOn: '2026-12-31', custom: false });
+});
+
+test('voteWindowFor sans dates choisies : identique à la règle des 7 derniers jours', () => {
+    assert.deepEqual(windowFor('2026-12-02'), {
+        monthKey: '2026-11', selectionMonthKey: '2026-12', isOpen: false,
+        opensOn: '2026-11-24', closesOn: '2026-11-30', nextOpensOn: '2026-12-25',
+    });
+});

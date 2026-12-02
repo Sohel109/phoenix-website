@@ -25,7 +25,12 @@ export interface PublicNominee extends NomineeProfile {
 export interface PublicNominees {
     monthKey: string | null;
     nominees: PublicNominee[];
+    /** Dates du vote de `monthKey` envoyées par le script (absentes avec un script d'avant le réglage des dates). */
+    opensOn?: string;
+    closesOn?: string;
 }
+
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 
@@ -68,7 +73,10 @@ export function parseNominees(raw: unknown): PublicNominees | null {
         if (!profile || !profile.photoId) continue;
         nominees.push({ ...profile, isWinner: (item as Record<string, unknown>).isWinner === true });
     }
-    return { monthKey: d.monthKey, nominees };
+    const dates = isString(d.opensOn) && isString(d.closesOn) && DATE_KEY_RE.test(d.opensOn) && DATE_KEY_RE.test(d.closesOn)
+        ? { opensOn: d.opensOn, closesOn: d.closesOn }
+        : {};
+    return { monthKey: d.monthKey, nominees, ...dates };
 }
 
 const SLUG_MAP: Record<string, string> = { œ: 'oe', æ: 'ae' };
@@ -197,7 +205,7 @@ export function formatNomineeMonth(monthKey: string): string {
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** Fenêtre du vote d'un mois : ses 7 derniers jours (même règle que le script). */
+/** Fenêtre par défaut du vote d'un mois : ses 7 derniers jours (même règle que le script sans dates choisies). */
 export function nomineeVoteWindow(monthKey: string): { opensOn: string; closesOn: string } {
     const [y, m] = monthKey.split('-').map(Number);
     const last = new Date(y, m, 0).getDate();
@@ -214,12 +222,12 @@ export type NomineeSpotlight =
     | { kind: 'winner'; monthKey: string; winner: PublicNominee };
 
 /**
- * Ce que le site public met en avant : les nommés pendant les 7 jours du vote, puis le gagnant une fois publié,
+ * Ce que le site public met en avant : les nommés pendant le vote, puis le gagnant une fois publié,
  * jusqu'au vote suivant. Rien sinon.
  */
 export function nomineeSpotlight(data: PublicNominees | null, todayKey: string): NomineeSpotlight | null {
     if (!data || !data.monthKey || data.nominees.length === 0) return null;
-    const { opensOn, closesOn } = nomineeVoteWindow(data.monthKey);
+    const { opensOn, closesOn } = data.opensOn && data.closesOn ? { opensOn: data.opensOn, closesOn: data.closesOn } : nomineeVoteWindow(data.monthKey);
     if (todayKey >= opensOn && todayKey <= closesOn) return { kind: 'vote', monthKey: data.monthKey, closesOn, nominees: data.nominees };
     const winner = data.nominees.find((n) => n.isWinner);
     if (todayKey > closesOn && winner) return { kind: 'winner', monthKey: data.monthKey, winner };
