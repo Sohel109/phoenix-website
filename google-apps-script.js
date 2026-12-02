@@ -3966,3 +3966,35 @@ function diagnostiquerPhotos() {
     }
   }
 }
+
+// À lancer depuis l'éditeur quand diagnostiquerPhotos dit « Élément introuvable » : compte utilisé, dossier des
+// photos, et fichiers « nomme-… » retrouvés dans Drive (corbeille comprise).
+function diagnostiquerDrive() {
+  Logger.log('Compte qui exécute : ' + Session.getEffectiveUser().getEmail());
+  var folderId = PropertiesService.getScriptProperties().getProperty('NOMINEE_PHOTO_FOLDER_ID');
+  Logger.log('Dossier des photos (propriété) : ' + folderId);
+  if (folderId) {
+    try {
+      var folder = DriveApp.getFolderById(folderId);
+      Logger.log('Dossier : ' + folder.getName() + (folder.isTrashed() ? ' (À LA CORBEILLE)' : '') + ', propriétaire ' + (folder.getOwner() ? folder.getOwner().getEmail() : '?'));
+      var inside = folder.getFiles();
+      var n = 0;
+      while (inside.hasNext() && n < 40) {
+        var f = inside.next();
+        Logger.log('  dans le dossier : ' + f.getName() + ' ' + f.getId() + (f.isTrashed() ? ' (corbeille)' : ''));
+        n++;
+      }
+      if (n === 0) Logger.log('  le dossier est vide');
+    } catch (e) {
+      Logger.log('Dossier illisible : ' + e.toString());
+    }
+  }
+  var found = DriveApp.searchFiles("title contains 'nomme-' and (trashed = true or trashed = false)");
+  var count = 0;
+  while (found.hasNext() && count < 40) {
+    var g = found.next();
+    Logger.log('Trouvé dans Drive : ' + g.getName() + ' ' + g.getId() + (g.isTrashed() ? ' (corbeille)' : ''));
+    count++;
+  }
+  if (count === 0) Logger.log('Aucun fichier « nomme-… » visible par ce compte, ni dans la corbeille.');
+}
