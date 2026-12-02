@@ -245,3 +245,30 @@ test('placer un membre sur une séance ajoutée, mais à une autre semaine que s
     const { slotId } = add(h, 'c7');
     assert.equal(callAdd(h, 'c7', slotId, '2026-W49', ['t1']).code, 'conflict');
 });
+
+test('Google Sheets convertit date et horaires en Date : getPlanningData renvoie HH:MM et les doublons sont détectés', () => {
+    const h = fresh();
+    const sheet = h.ctx.getOrCreateSheet('Seances', ['id', 'kind', 'projectId', 'date', 'startTime', 'endTime', 'slotId', 'createdBy', 'createdAt']);
+    sheet.appendRow([
+        'sd06e5bd',
+        'ajout',
+        7,
+        new Date('2026-12-02T00:00:00+01:00'),
+        new Date('Sat Dec 30 1899 14:00:00 GMT+0009'),
+        new Date('Sat Dec 30 1899 16:00:00 GMT+0009'),
+        'slot-7-mer-sd06e5bd',
+        'c7',
+        '2026-12-01T10:00:00.000Z',
+    ]);
+    const changes = plain(h.ctx.getPlanningDataInternal()).sessionChanges;
+    assert.deepEqual(changes, [{
+        id: 'sd06e5bd',
+        kind: 'ajout',
+        projectId: 7,
+        date: '2026-12-02',
+        startTime: '14:00',
+        endTime: '16:00',
+        slotId: 'slot-7-mer-sd06e5bd',
+    }]);
+    assert.equal(add(h, 'c7', { ...FORD, date: '2026-12-02' }).code, 'conflict');
+});

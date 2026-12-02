@@ -29,7 +29,17 @@ export interface SessionSlot {
 
 type IsActive = (slotId: string, weekKey: string) => boolean;
 
-const TIME_RE = /^\d{2}:\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+// Google Apps Script sérialise parfois une cellule horaire convertie par Sheets via Date.toString() :
+// « Sat Dec 30 1899 14:00:00 GMT+0009 (heure normale d’Europe centrale) ».
+const SHEETS_DATE_TIME_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{4}\s+([01]\d|2[0-3]):([0-5]\d):\d{2}(?:\s|$)/;
+
+function parseSessionTime(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    if (TIME_RE.test(value)) return value;
+    const match = SHEETS_DATE_TIME_RE.exec(value);
+    return match ? `${match[1]}:${match[2]}` : null;
+}
 
 const DAYS: DayOfWeek[] = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
 
@@ -69,15 +79,23 @@ export function parseSessionChanges(raw: unknown): SessionChange[] {
         if ((kind !== 'ajout' && kind !== 'annulation') || !Number.isFinite(projectId)) continue;
         if (typeof r.id !== 'string' || typeof r.slotId !== 'string' || !r.slotId || typeof r.date !== 'string') continue;
         if (weekKeyOfDate(r.date) === null) continue;
-        // Un ajout sans horaires lisibles (feuille recréée à la main, heures converties par Sheets) fausserait les durées.
-        if (kind === 'ajout' && !(typeof r.startTime === 'string' && TIME_RE.test(r.startTime) && typeof r.endTime === 'string' && TIME_RE.test(r.endTime))) continue;
+        let startTime = typeof r.startTime === 'string' ? r.startTime : '';
+        let endTime = typeof r.endTime === 'string' ? r.endTime : '';
+        if (kind === 'ajout') {
+            const parsedStart = parseSessionTime(r.startTime);
+            const parsedEnd = parseSessionTime(r.endTime);
+            // Un ajout sans horaires lisibles (feuille recréée à la main) fausserait les durées.
+            if (!parsedStart || !parsedEnd || parsedEnd <= parsedStart) continue;
+            startTime = parsedStart;
+            endTime = parsedEnd;
+        }
         out.push({
             id: r.id,
             kind,
             projectId,
             date: r.date,
-            startTime: typeof r.startTime === 'string' ? r.startTime : '',
-            endTime: typeof r.endTime === 'string' ? r.endTime : '',
+            startTime,
+            endTime,
             slotId: r.slotId,
         });
     }

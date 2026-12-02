@@ -28,6 +28,7 @@ function formatParis(date, fmt) {
     );
     if (fmt === 'yyyy-MM') return `${parts.year}-${parts.month}`;
     if (fmt === 'yyyy-MM-dd') return `${parts.year}-${parts.month}-${parts.day}`;
+    if (fmt === 'HH:mm') return `${parts.hour}:${parts.minute}`;
     if (fmt === 'dd/MM/yyyy à HH:mm') return `${parts.day}/${parts.month}/${parts.year} à ${parts.hour}:${parts.minute}`;
     throw new Error(`Format non géré par le harness : ${fmt}`);
 }

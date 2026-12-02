@@ -3324,6 +3324,12 @@ function sessionDateText(value) {
   return String(value === null || value === undefined ? '' : value);
 }
 
+// Texte des colonnes horaires, même si Sheets les a converties en vraies heures (1899-12-30).
+function sessionTimeText(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return Utilities.formatDate(value, 'Europe/Paris', 'HH:mm');
+  return String(value === null || value === undefined ? '' : value);
+}
+
 function readSessionChanges() {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SESSIONS_SHEET.name);
   if (!sheet) return [];
@@ -3337,8 +3343,8 @@ function readSessionChanges() {
       kind: String(row[1]),
       projectId: parseInt(row[2], 10),
       date: sessionDateText(row[3]),
-      startTime: String(row[4] === null || row[4] === undefined ? '' : row[4]),
-      endTime: String(row[5] === null || row[5] === undefined ? '' : row[5]),
+      startTime: sessionTimeText(row[4]),
+      endTime: sessionTimeText(row[5]),
       slotId: String(row[6])
     });
   }
@@ -3446,14 +3452,20 @@ function sessionAdd(ctx, postData) {
   var values = ctx.sheet.getDataRange().getValues();
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][1]) === 'ajout' && String(values[i][2]) === String(projectId) && sessionDateText(values[i][3]) === postData.date
-      && String(values[i][4]) === postData.startTime && String(values[i][5]) === postData.endTime) {
+      && sessionTimeText(values[i][4]) === postData.startTime && sessionTimeText(values[i][5]) === postData.endTime) {
       return voteFail('conflict', 'Cette séance existe déjà.');
     }
   }
   var id = newRowId('s');
   var slotId = 'slot-' + projectId + '-' + SESSION_DAY_ABBR[dayIndex] + '-' + id;
-  ctx.sheet.appendRow([id, 'ajout', projectId, postData.date, postData.startTime, postData.endTime, slotId, ctx.user.id, new Date(nowMs()).toISOString()]);
+  appendSessionRow(ctx.sheet, [id, 'ajout', projectId, postData.date, postData.startTime, postData.endTime, slotId, ctx.user.id, new Date(nowMs()).toISOString()]);
   return { success: true, id: id, slotId: slotId };
+}
+
+function appendSessionRow(sheet, row) {
+  var nextRow = sheet.getLastRow() + 1;
+  sheet.getRange('D' + nextRow + ':F' + nextRow).setNumberFormat('@');
+  sheet.appendRow(row);
 }
 
 // Lit la séance visée par une annulation ou un rétablissement : projet, droits, semaine, jour.
@@ -3514,7 +3526,7 @@ function sessionCancel(ctx, postData) {
   if (target.isExtra) {
     ctx.sheet.deleteRow(row);
   } else {
-    ctx.sheet.appendRow([newRowId('s'), 'annulation', target.slot.projectId, target.date, '', '', postData.slotId, ctx.user.id, new Date(nowMs()).toISOString()]);
+    appendSessionRow(ctx.sheet, [newRowId('s'), 'annulation', target.slot.projectId, target.date, '', '', postData.slotId, ctx.user.id, new Date(nowMs()).toISOString()]);
   }
   return { success: true, cancelled: cancelled };
 }
