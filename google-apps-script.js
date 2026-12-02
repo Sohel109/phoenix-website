@@ -3941,3 +3941,28 @@ function initialiserProjetsEnfants() {
     Logger.log(message);
   }
 }
+
+// ==========================================
+// AUTORISATIONS ET DIAGNOSTIC DES PHOTOS
+// ==========================================
+// Après un redéploiement, Google peut retirer au script le droit de lire Drive sans rien redemander : les photos des
+// nommés et des actualités deviennent illisibles. À lancer depuis l'éditeur, puis cocher « Tout sélectionner ».
+function autoriserTout() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+}
+
+// À lancer depuis l'éditeur : affiche pour chaque fiche de nommé si sa photo est lisible, sinon l'erreur de Drive.
+function diagnostiquerPhotos() {
+  var rows = readVoteRowsIfAny(VOTE_SHEETS.profiles);
+  if (rows.length === 0) Logger.log('Aucune fiche de nommé.');
+  for (var i = 0; i < rows.length; i++) {
+    var label = normalizeMonthKey(rows[i].cells[0]) + ' ' + String(rows[i].cells[2] || rows[i].cells[1]);
+    var id = String(rows[i].cells[5] || '');
+    if (!id) { Logger.log(label + ' : pas de photo'); continue; }
+    try {
+      Logger.log(label + ' : ' + (DriveApp.getFileById(id).isTrashed() ? 'photo à la corbeille' : 'photo OK'));
+    } catch (e) {
+      Logger.log(label + ' : ERREUR ' + e.toString());
+    }
+  }
+}
