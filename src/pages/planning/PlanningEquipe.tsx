@@ -120,8 +120,8 @@ export function PlanningEquipe() {
                                 <TeamGroupCard
                                     title="Accès Bureau"
                                     description="Ces personnes gèrent tout l'espace membre. Pour une passation, ajoutez le nouveau Bureau puis retirez l'ancien."
-                                    current={members.filter((m) => m.role === 'bureau')}
-                                    members={members}
+                                    current={members.filter((m) => m.role === 'bureau' && m.id !== data.guardianId)}
+                                    members={members.filter((m) => m.id !== data.guardianId)}
                                     currentUserId={currentUser.id}
                                     actionLabel="Changer le Bureau"
                                     emptyLabel="Aucun membre du Bureau."

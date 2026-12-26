@@ -218,6 +218,7 @@ test('Architecte du site : un seul, transmis par lui-même, avec tous les droits
     const user = h.login('b1', 'x').user;
     assert.deepEqual([user.role, user.isGuardian], ['bureau', true]);
     assert.equal(h.login('t1', 'x').user.isGuardian, undefined);
+    assert.deepEqual(h.get('listUsers').users.filter((u) => u.isGuardian).map((u) => u.id), ['b1']);
     assert.equal(name('t1', 't1').code, 'forbidden');
     assert.equal(h.call('saveSiteContent', { requesterId: 't1', key: 'siteGuardian', value: 't1' }).success, false);
     assert.equal(name('b1', 't1').success, true);

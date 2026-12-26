@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { ShieldCheck, CheckCircle2, Clock, Building2, User, Award, ArrowLeft, Search, FileText } from 'lucide-react';
 import { SEO } from '../components/common/SEO';
+import { GUARDIAN_LABEL } from '../data/roleLabel';
 import { getAcademicYear } from '../utils/academicYear';
 
 export function VerifyAttestation() {
@@ -19,6 +20,7 @@ export function VerifyAttestation() {
     const [inputRef, setInputRef] = useState('');
 
     const roleLabels: Record<string, string> = {
+        architecte: GUARDIAN_LABEL,
         bureau: 'Membre du Bureau Exécutif',
         chef_projet: 'Chef de Projet Tutorat',
         tuteur: 'Tuteur / Bénévole Accompagnateur'

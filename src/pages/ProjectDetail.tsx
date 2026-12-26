@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { projects } from '../data/projects';
 import { SEO } from '../components/common/SEO';
 import { usePlanning } from '../context/PlanningContext';
+import { GUARDIAN_LABEL } from '../data/roleLabel';
 import { 
     ArrowLeft, 
     MapPin, 
@@ -397,7 +398,7 @@ export function ProjectDetail() {
                                                                 <div className="flex items-center gap-1.5 mt-0.5">
                                                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                                                                     <span className="text-[11px] text-slate-500 font-school uppercase tracking-wider font-semibold">
-                                                                        {tutor.role === 'chef_projet' ? 'Chef de projet' : tutor.role === 'bureau' ? 'Membre Bureau' : 'Tuteur bénévole'}
+                                                                        {tutor.role === 'chef_projet' ? 'Chef de projet' : tutor.role === 'bureau' ? (tutor.isGuardian ? GUARDIAN_LABEL : 'Membre Bureau') : 'Tuteur bénévole'}
                                                                     </span>
                                                                 </div>
                                                             </div>

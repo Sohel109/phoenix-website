@@ -40,6 +40,7 @@ export interface AssociationMember {
     name: string;
     role?: string;
     projectIds?: number[];
+    isGuardian?: boolean;
 }
 
 export const DEFAULT_ASSOCIATION_MEMBERS: AssociationMember[] = [
@@ -237,11 +238,12 @@ export function PlanningProvider({ children }: { children: React.ReactNode }) {
             const res = await fetch(`${API_URL}/api/login?action=listUsers`);
             const data = await res.json();
             if (!data?.success || !Array.isArray(data.users) || data.users.length === 0) return;
-            const cleaned: AssociationMember[] = data.users.map((u: { id: string; name?: string; role?: string; projectIds?: number[] | string }) => ({
+            const cleaned: AssociationMember[] = data.users.map((u: { id: string; name?: string; role?: string; projectIds?: number[] | string; isGuardian?: boolean }) => ({
                 id: u.id,
                 name: (u.name || '').replace(/\t/g, '').trim(),
                 role: u.role || 'tuteur',
-                projectIds: Array.isArray(u.projectIds) ? u.projectIds : (u.projectIds ? [Number(u.projectIds)] : [])
+                projectIds: Array.isArray(u.projectIds) ? u.projectIds : (u.projectIds ? [Number(u.projectIds)] : []),
+                isGuardian: u.isGuardian === true
             }));
             setAllUsers(cleaned);
             setProjectChefs(parseProjectChefs(data.projectChefs));
