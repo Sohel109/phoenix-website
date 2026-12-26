@@ -21,11 +21,12 @@ const projectName = (id: number) => projectsData.find((p) => p.id === id)?.name 
 const roleLabel = (role: string) => (role === 'bureau' ? 'Bureau' : role === 'chef_projet' ? 'Chef de projet' : 'Tuteur');
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-function AccountForm({ member, requesterId, token, onClose, onDone }: { member: TeamMember | null; requesterId: string; token: string; onClose: () => void; onDone: TeamAccountsCardProps['onDone'] }) {
-    const initialProject = member?.projectIds[0] ?? null;
+function AccountForm({ member, defaultProjectId = null, requesterId, token, onClose, onDone }: { member: TeamMember | null; defaultProjectId?: number | null; requesterId: string; token: string; onClose: () => void; onDone: TeamAccountsCardProps['onDone'] }) {
+    const initialProject = member ? (member.projectIds[0] ?? null) : defaultProjectId;
     const [name, setName] = useState(member?.name ?? '');
     const [email, setEmail] = useState(member?.email ?? '');
     const [projectId, setProjectId] = useState<number | null>(initialProject);
+    const [withAccess, setWithAccess] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -49,18 +50,20 @@ function AccountForm({ member, requesterId, token, onClose, onDone }: { member: 
             email,
             // Projet non touché : on ne l'envoie pas, un membre peut en avoir plusieurs.
             ...(member && projectId === initialProject ? {} : { projectId }),
+            ...(member ? {} : { sendAccess: withAccess }),
         }, token),
         (data) => {
             if (member) return `${name.trim()} : modifications enregistrées.`;
+            if (!withAccess) return `Compte de ${name.trim()} créé. Ses accès ne sont pas encore envoyés.`;
             return data?.mailSent === true
                 ? `Compte créé. Les accès sont partis à ${email.trim()} (identifiant : ${String(data.login)}).`
-                : `Compte créé (identifiant : ${String(data?.login)}), mais l'e-mail n'est pas parti. Ouvrez le compte pour renvoyer les accès.`;
+                : `Compte créé (identifiant : ${String(data?.login)}), mais l'e-mail n'est pas parti. Réessayez plus tard avec « Envoyer les accès ».`;
         }
     );
 
     const sendAccess = () => {
-        if (!member || !window.confirm(`Envoyer un nouveau mot de passe à ${member.email} ? L'ancien ne marchera plus.`)) return;
-        void run(() => sendTeamAccessApi(requesterId, member.id, token), () => `Nouveaux accès envoyés à ${member.name}.`);
+        if (!member || !window.confirm(member.canSendFirstAccess ? `Envoyer ses accès à ${member.email} ?` : `Envoyer un nouveau mot de passe à ${member.email} ? L'ancien ne marchera plus.`)) return;
+        void run(() => sendTeamAccessApi(requesterId, member.id, token), () => `Accès envoyés à ${member.name}.`);
     };
 
     const remove = () => {
@@ -84,17 +87,77 @@ function AccountForm({ member, requesterId, token, onClose, onDone }: { member: 
                     </select>
                 </label>
             </div>
+            {!member && (
+                <label className="flex items-center gap-3 min-h-[2.75rem] text-sm text-white cursor-pointer">
+                    <input type="checkbox" checked={withAccess} onChange={(e) => setWithAccess(e.target.checked)} className="w-5 h-5 accent-[#EC602B] shrink-0" />
+                    Lui envoyer ses accès par e-mail
+                </label>
+            )}
             {member?.login && <p className="text-sm text-[#ECDDFD]/70">Identifiant de connexion : <span className="text-white">{member.login}</span></p>}
             {error && <p role="alert" className="text-sm text-[#FF7E2E]">{error}</p>}
             <div className="flex flex-wrap gap-2.5">
-                <button type="submit" disabled={busy} className={primaryButtonClass}>{busy ? 'Enregistrement...' : member ? 'Enregistrer' : 'Créer et envoyer les accès'}</button>
+                <button type="submit" disabled={busy} className={primaryButtonClass}>{busy ? 'Enregistrement...' : member ? 'Enregistrer' : 'Créer le compte'}</button>
                 <button type="button" disabled={busy} onClick={onClose} className={secondaryButtonClass}>Annuler</button>
-                {member?.email && <button type="button" disabled={busy} onClick={sendAccess} className={secondaryButtonClass}>Renvoyer les accès</button>}
+                {member?.email && <button type="button" disabled={busy} onClick={sendAccess} className={secondaryButtonClass}>{member.canSendFirstAccess ? 'Envoyer les accès' : 'Renvoyer les accès'}</button>}
                 {member && member.role !== 'bureau' && (
                     <button type="button" disabled={busy} onClick={remove} className="px-3 py-2.5 text-xs text-rose-300 hover:text-rose-200 underline underline-offset-2 cursor-pointer disabled:opacity-60">Supprimer le compte</button>
                 )}
             </div>
         </form>
+    );
+}
+
+interface TeamNewMemberCardProps extends TeamAccountsCardProps {
+    /** Projet proposé d'office : le premier du chef. */
+    defaultProjectId: number | null;
+}
+
+/** Pour un chef de projet : ajouter un membre, et envoyer leurs accès aux tuteurs de ses projets qui ne les ont pas eus. */
+export function TeamNewMemberCard({ members, defaultProjectId, requesterId, token, disabled, onDone }: TeamNewMemberCardProps) {
+    const [open, setOpen] = useState(false);
+    const [sending, setSending] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const waiting = members.filter((m) => m.canSendFirstAccess);
+
+    const send = async (member: TeamMember) => {
+        if (!window.confirm(`Envoyer ses accès à ${member.name} ?`)) return;
+        setSending(member.id);
+        setError(null);
+        const result = await sendTeamAccessApi(requesterId, member.id, token);
+        if (result.success) await onDone(`Accès envoyés à ${member.name}.`);
+        else setError(result.message || "L'envoi a échoué. Réessayez.");
+        setSending(null);
+    };
+
+    return (
+        <section className={cardClass} aria-label="Nouveau membre">
+            {open
+                ? <AccountForm member={null} defaultProjectId={defaultProjectId} requesterId={requesterId} token={token} onClose={() => setOpen(false)} onDone={onDone} />
+                : (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm text-[#ECDDFD]/70">Créez le compte d'une personne qui rejoint l'association.</p>
+                        <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={`${primaryButtonClass} flex items-center gap-1.5`}>
+                            <Plus size={14} aria-hidden="true" /> Nouveau membre
+                        </button>
+                    </div>
+                )}
+            {waiting.length > 0 && (
+                <div className="mt-5 pt-4 border-t border-[#6F2B75]/40">
+                    <h3 className="text-white font-bold tracking-wide">Accès pas encore envoyés</h3>
+                    <ul className="mt-2 space-y-1">
+                        {waiting.map((member) => (
+                            <li key={member.id} className="flex items-center justify-between gap-3 min-h-[2.75rem]">
+                                <span className="text-sm text-white min-w-0 break-words">{member.name}</span>
+                                <button type="button" disabled={disabled || sending !== null} onClick={() => void send(member)} aria-label={`Envoyer les accès à ${member.name}`} className={`${secondaryButtonClass} shrink-0`}>
+                                    {sending === member.id ? 'Envoi...' : 'Envoyer les accès'}
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+            {error && <p role="alert" className="mt-3 text-sm text-[#FF7E2E]">{error}</p>}
+        </section>
     );
 }
 

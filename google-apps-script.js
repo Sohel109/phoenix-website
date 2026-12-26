@@ -3719,7 +3719,8 @@ function installerSauvegardeHebdo() {
 // ==========================================
 // Remplace les modifications à la main de la première feuille. Colonnes : A id, B nom, C identifiant, D mot de passe,
 // E rôle, F projet(s), G e-mail, H case d'envoi, I date d'envoi, J projets dont le membre est chef.
-// Un chef de projet peut nommer d'autres chefs sur ses projets et se retirer. Tout le reste est réservé au Bureau.
+// Un chef de projet peut nommer d'autres chefs sur ses projets, se retirer, créer un compte de tuteur et envoyer leurs
+// premiers accès aux tuteurs de ses projets. Tout le reste est réservé au Bureau.
 // Rôle et projets du demandeur sont toujours relus dans le Sheet, jamais pris dans la requête.
 var TEAM_ACTIONS = ['teamGet', 'teamSetChefs', 'teamSetBureau', 'teamSaveMember', 'teamRemoveMember', 'teamSendAccess', 'teamSavePublicBureau'];
 var TEAM_MAX_CHANGES = 20;
@@ -3753,6 +3754,7 @@ function readTeamMembers(sheet) {
       role: data[i][4] ? data[i][4].toString() : 'tuteur',
       projectIds: parseProjectIds(data[i][5]),
       email: text(data[i][6]),
+      accessSent: isTrueCell(data[i][7]) || text(data[i][8]) !== '',
       chefProjectIds: parseProjectIds(data[i][9])
     });
   }
@@ -3803,7 +3805,9 @@ function handleTeamAction(action, postData) {
     if (!ctx.isBureau && user.role !== 'chef_projet') return voteFail('forbidden', 'Page réservée au Bureau et aux chefs de projet.');
     if (action === 'teamGet') return teamGet(ctx);
     if (action === 'teamSetChefs') return teamSetChefs(ctx, postData);
-    if (!ctx.isBureau) return voteFail('forbidden', 'Action réservée au Bureau.');
+    var chefAllowed = (action === 'teamSaveMember' && !postData.userId) ||
+      (action === 'teamSendAccess' && canSendFirstAccess(ctx, findVoteUser(members, postData.userId)));
+    if (!ctx.isBureau && !chefAllowed) return voteFail('forbidden', 'Action réservée au Bureau.');
     if (action === 'teamSetBureau') return teamSetBureau(ctx, postData);
     if (action === 'teamSaveMember') return teamSaveMember(ctx, postData);
     if (action === 'teamRemoveMember') return teamRemoveMember(ctx, postData);
@@ -3816,6 +3820,12 @@ function handleTeamAction(action, postData) {
   }
 }
 
+// Un chef n'envoie que des premiers accès, aux tuteurs de ses projets : il ne peut pas réinitialiser un compte déjà utilisé.
+function canSendFirstAccess(ctx, member) {
+  return !!member && member.role === 'tuteur' && !member.accessSent && member.email !== '' &&
+    member.projectIds.some(function(id) { return isChefOf(ctx.user, id); });
+}
+
 function teamGet(ctx) {
   return {
     success: true,
@@ -3823,6 +3833,7 @@ function teamGet(ctx) {
     projectIds: ctx.isBureau ? CHILDREN_PROJECT_IDS : CHILDREN_PROJECT_IDS.filter(function(id) { return isChefOf(ctx.user, id); }),
     members: ctx.members.map(function(m) {
       var out = { id: m.id, name: m.name, role: m.role, projectIds: m.projectIds, chefProjectIds: m.chefProjectIds };
+      if (ctx.isBureau ? !m.accessSent && m.email !== '' : canSendFirstAccess(ctx, m)) out.canSendFirstAccess = true;
       // Identifiants et adresses e-mail : pour le Bureau seulement.
       if (ctx.isBureau) {
         out.login = m.login;
@@ -3977,6 +3988,7 @@ function teamSaveMember(ctx, postData) {
   var login = teamUniqueLogin(ctx.members, name);
   // Mot de passe inconnu de tous en attendant l'envoi des accès, qui en génère un nouveau.
   var row = teamAppendRow(ctx.sheet, [id, name, login, hashPassword(id, Utilities.getUuid()), 'tuteur', projectId === null ? '' : String(projectId), email, false, '', '']);
+  if (postData.sendAccess === false) return { success: true, id: id, login: login, mailSent: false };
   var sent = teamMailAccess(ctx.sheet, { row: row, id: id, name: name, login: login, email: email });
   return { success: true, id: id, login: login, mailSent: sent };
 }

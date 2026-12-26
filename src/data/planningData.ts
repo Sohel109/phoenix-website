@@ -639,7 +639,7 @@ export const setBureauApi = (requesterId: string, addIds: string[], removeIds: s
 /** Crée un compte (sans `userId`) ou modifie un compte existant. `projectId` absent : projet inchangé. */
 export const saveTeamMemberApi = (
     requesterId: string,
-    fields: { userId?: string; name: string; email: string; projectId?: number | null },
+    fields: { userId?: string; name: string; email: string; projectId?: number | null; /** À la création : envoyer les accès par e-mail. */ sendAccess?: boolean },
     token: string
 ) => postTeamAction({ action: 'teamSaveMember', requesterId, ...fields, token });
 

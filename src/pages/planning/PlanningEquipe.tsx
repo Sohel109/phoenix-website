@@ -4,7 +4,7 @@ import { RefreshCw, UserCog } from 'lucide-react';
 import { PlanningLayout } from './PlanningLayout';
 import { PlanningPageHeader } from '../../components/planning/PlanningPageHeader';
 import { TeamGroupCard } from '../../components/planning/TeamGroupCard';
-import { TeamAccountsCard } from '../../components/planning/TeamAccountsCard';
+import { TeamAccountsCard, TeamNewMemberCard } from '../../components/planning/TeamAccountsCard';
 import { primaryButtonClass, secondaryButtonClass } from '../../components/planning/childrenStyles';
 import { usePlanning } from '../../context/PlanningContext';
 import { useTeam } from '../../hooks/useTeam';
@@ -59,7 +59,7 @@ export function PlanningEquipe() {
                 title="Équipe"
                 description={currentUser.role === 'bureau'
                     ? 'Changez les chefs de projet, le Bureau et les comptes. Le Google Sheet se met à jour tout seul.'
-                    : "Confiez votre projet à de nouveaux chefs. Vous pouvez rester avec eux ou vous retirer."}
+                    : "Ajoutez des membres et confiez votre projet à de nouveaux chefs."}
             />
 
             {loading && !data && <p className="text-[#ECDDFD]/70 text-sm">Chargement...</p>}
@@ -105,6 +105,13 @@ export function PlanningEquipe() {
                             ))}
                         </div>
                     </section>
+
+                    {!data.isBureau && (
+                        <section>
+                            <h2 className={sectionTitle}>Nouveau membre</h2>
+                            <TeamNewMemberCard members={members} defaultProjectId={projects[0]?.id ?? null} requesterId={currentUser.id} token={token} disabled={loading} onDone={done} />
+                        </section>
+                    )}
 
                     {data.isBureau && (
                         <>

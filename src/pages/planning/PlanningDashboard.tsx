@@ -157,7 +157,7 @@ export function PlanningDashboard() {
             return { ...c, section: 'activite' as const, description: "Faites l'appel des séances où vous êtes inscrit" };
         }
         if (c.to === '/planning/equipe' && !isBureau) {
-            return { ...c, description: 'Confiez votre projet à de nouveaux chefs' };
+            return { ...c, description: 'Ajoutez un membre, confiez votre projet' };
         }
         return c;
     });

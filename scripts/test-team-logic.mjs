@@ -181,3 +181,28 @@ test('contenu du site : réservé au Bureau, et les clés protégées passent pa
     assert.equal(h.call('updateSiteContentEntry', { ...pole, requesterId: 'b1' }).success, true);
     assert.equal(h.call('saveSiteContent', { requesterId: 'b1', key: 'bureauMembers', value: [] }).success, false);
 });
+
+test('un chef crée un membre et choisit d\'envoyer ou non ses accès', () => {
+    const h = fresh();
+    const create = (extra) => h.call('teamSaveMember', { requesterId: 'c4', projectId: 4, ...extra });
+    assert.equal(create({ name: 'Nina Roy', email: 'nina@ex.fr', sendAccess: true }).mailSent, true);
+    assert.equal(h.mailbox.length, 1);
+    const later = create({ name: 'Omar Sy', email: 'omar@ex.fr', sendAccess: false, role: 'bureau' });
+    assert.equal(h.mailbox.length, 1);
+    const members = h.call('teamGet', { requesterId: 'c4' }).members;
+    assert.deepEqual(members.filter((m) => m.canSendFirstAccess).map((m) => m.name), ['Omar Sy']);
+    assert.equal(members.find((m) => m.id === later.id).role, 'tuteur');
+    // Envoi plus tard, une seule fois : ensuite, seul le Bureau peut réinitialiser.
+    const send = (requesterId) => h.call('teamSendAccess', { requesterId, userId: later.id });
+    assert.equal(send('c4').success, true);
+    assert.equal(h.mailbox[1].to, 'omar@ex.fr');
+    assert.equal(send('c4').code, 'forbidden');
+    assert.equal(send('b1').success, true);
+});
+
+test('un chef ne peut ni modifier un compte, ni envoyer des accès hors de ses projets ou à un responsable', () => {
+    const h = fresh();
+    assert.equal(h.call('teamSaveMember', { requesterId: 'c4', userId: 't1', name: 'Pirate', email: 'p@ex.fr' }).code, 'forbidden');
+    for (const userId of ['t1', 'b1', 'c47', 'inconnu']) assert.equal(h.call('teamSendAccess', { requesterId: 'c4', userId }).code, 'forbidden', userId);
+    assert.equal(h.mailbox.length, 0);
+});

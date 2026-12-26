@@ -11,6 +11,8 @@ export interface TeamMember {
     /** Identifiant et e-mail : renvoyés au Bureau seulement. */
     login?: string;
     email?: string;
+    /** Vrai si ce membre n'a jamais reçu ses accès et que le demandeur peut les lui envoyer. */
+    canSendFirstAccess: boolean;
 }
 
 export interface TeamData {
@@ -37,6 +39,7 @@ export function parseTeam(raw: unknown): TeamData | null {
             chefProjectIds: numbers(m.chefProjectIds),
             login: optionalText(m.login),
             email: optionalText(m.email),
+            canSendFirstAccess: m.canSendFirstAccess === true,
         });
     }
     return { isBureau: d.isBureau, projectIds: numbers(d.projectIds), members };
