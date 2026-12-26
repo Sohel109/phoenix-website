@@ -5,6 +5,7 @@ import type { PlanningUser, Booking } from '../../data/planningData';
 import { getSlotDuration } from '../../data/planningData';
 import { projectsData } from '../../data/projectsData';
 import { fetchBureauMembers, getBureauPresident } from '../../data/teamData';
+import { GUARDIAN_LABEL } from '../../data/roleLabel';
 import { usePlanning } from '../../context/PlanningContext';
 import { getAcademicYear } from '../../utils/academicYear';
 
@@ -88,7 +89,8 @@ export function AttestationModal({ user, bookings, onClose }: AttestationModalPr
     const refNumber = `PHX-ATT-${new Date().getFullYear()}-${user.id.toUpperCase().replace(/[^A-Z0-9]/g, '')}`;
 
     // URL officielle de vérification pour le QR code
-    const verificationUrl = `https://www.phoenix-egalite-des-chances.com/verifier?ref=${encodeURIComponent(refNumber)}&name=${encodeURIComponent(user.name)}&role=${encodeURIComponent(user.role)}&hours=${totalHours}&valid=${isValidated ? '1' : '0'}&status=${encodeURIComponent(isExempt ? 'Renouvelant' : isValidated ? 'Valide' : 'En cours')}&y=${encodeURIComponent(academicYear)}`;
+    const isGuardian = user.role === 'bureau' && user.isGuardian === true;
+    const verificationUrl = `https://www.phoenix-egalite-des-chances.com/verifier?ref=${encodeURIComponent(refNumber)}&name=${encodeURIComponent(user.name)}&role=${encodeURIComponent(isGuardian ? 'architecte' : user.role)}&hours=${totalHours}&valid=${isValidated ? '1' : '0'}&status=${encodeURIComponent(isExempt ? 'Renouvelant' : isValidated ? 'Valide' : 'En cours')}&y=${encodeURIComponent(academicYear)}`;
 
     // Pré-génération du QR code en base64 pour un rendu immédiat et sans latence dans html2pdf
     useEffect(() => {
@@ -154,7 +156,7 @@ export function AttestationModal({ user, bookings, onClose }: AttestationModalPr
     const userRoleLabel = user.role === 'chef_projet'
         ? 'Chef de Projet Tutorat'
         : user.role === 'bureau'
-        ? 'Membre du Bureau Exécutif'
+        ? (isGuardian ? GUARDIAN_LABEL : 'Membre du Bureau Exécutif')
         : 'Tuteur / Bénévole Accompagnateur';
 
     return (

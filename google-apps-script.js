@@ -10,6 +10,7 @@ function doGet(e) {
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0]; // Prend la première feuille
     var data = sheet.getDataRange().getValues();
     var users = [];
+    var guardianId = siteGuardianId();
     
     for (var i = 1; i < data.length; i++) {
       if (data[i][1]) { // Si la colonne 'name' n'est pas vide
@@ -25,6 +26,8 @@ function doGet(e) {
           role: data[i][4] ? data[i][4].toString() : 'tuteur',
           projectIds: projectIds
         });
+        var listed = users[users.length - 1];
+        if (listed.role === 'bureau' && listed.id === guardianId) listed.isGuardian = true;
       }
     }
     
