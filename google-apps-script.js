@@ -28,7 +28,7 @@ function doGet(e) {
       }
     }
     
-    return ContentService.createTextOutput(JSON.stringify({ success: true, users: users }))
+    return ContentService.createTextOutput(JSON.stringify({ success: true, users: users, projectChefs: publicProjectChefs() }))
       .setMimeType(ContentService.MimeType.JSON);
   }
   
@@ -130,6 +130,21 @@ function doPost(e) {
   if (sessionResult) {
     return ContentService.createTextOutput(JSON.stringify(sessionResult))
       .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var teamResult = handleTeamAction(action, postData);
+  if (teamResult) {
+    return ContentService.createTextOutput(JSON.stringify(teamResult))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  // Le contenu du site (pôles...) n'est modifiable que par le Bureau.
+  if (action === 'saveSiteContent' || action === 'updateSiteContentEntry') {
+    var contentRefusal = siteContentRefusal(postData);
+    if (contentRefusal) {
+      return ContentService.createTextOutput(JSON.stringify(contentRefusal))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
   }
 
   if (action === 'saveSiteContent') {
@@ -2163,7 +2178,8 @@ var CHILDREN_SHEETS = {
 };
 
 // Comptes de la première feuille avec les projets dont ils peuvent voir les enfants. Ces projets sont lus dans la colonne J
-// (« Projets enfants », "4" ou "4,7", parfois converti en nombre par Sheets), que seul le Bureau remplit. On n'utilise
+// (« Projets enfants », "4" ou "4, 7", parfois converti en nombre par Sheets), que seuls le Bureau et les chefs du projet
+// remplissent, dans le Sheet ou depuis la page « Équipe » du site. On n'utilise
 // volontairement pas la colonne F : chaque membre peut y changer son propre projet depuis « Mon compte ».
 function readChildrenUsers() {
   var data = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0].getDataRange().getValues();
@@ -3699,6 +3715,353 @@ function installerSauvegardeHebdo() {
 }
 
 // ==========================================
+// ÉQUIPE : COMPTES, CHEFS DE PROJET, BUREAU
+// ==========================================
+// Remplace les modifications à la main de la première feuille. Colonnes : A id, B nom, C identifiant, D mot de passe,
+// E rôle, F projet(s), G e-mail, H case d'envoi, I date d'envoi, J projets dont le membre est chef.
+// Un chef de projet peut nommer d'autres chefs sur ses projets et se retirer. Tout le reste est réservé au Bureau.
+// Rôle et projets du demandeur sont toujours relus dans le Sheet, jamais pris dans la requête.
+var TEAM_ACTIONS = ['teamGet', 'teamSetChefs', 'teamSetBureau', 'teamSaveMember', 'teamRemoveMember', 'teamSendAccess', 'teamSavePublicBureau'];
+var TEAM_MAX_CHANGES = 20;
+var TEAM_NAME_MAX = 60;
+var TEAM_PUBLIC_BUREAU_MAX = 20;
+var PUBLIC_BUREAU_KEY = 'bureauMembers';
+// Projets dont les chefs ont été changés depuis le site : pour ceux-là, les pages publiques affichent les noms du Sheet.
+// Les autres gardent les noms écrits dans le site tant que personne n'a fait de passation.
+var MANAGED_CHEFS_KEY = 'projectChefsManaged';
+
+function parseProjectIds(value) {
+  var ids = [];
+  String(value === null || value === undefined ? '' : value).split(',').forEach(function(item) {
+    var id = parseInt(item.trim(), 10);
+    if (!isNaN(id) && ids.indexOf(id) === -1) ids.push(id);
+  });
+  return ids;
+}
+
+function readTeamMembers(sheet) {
+  var data = sheet.getDataRange().getValues();
+  var text = function(value) { return value === null || value === undefined ? '' : String(value).trim(); };
+  var members = [];
+  for (var i = 1; i < data.length; i++) {
+    if (data[i][0] === '' || data[i][0] === null || !data[i][1]) continue;
+    members.push({
+      row: i + 1,
+      id: data[i][0].toString(),
+      name: text(data[i][1]),
+      login: text(data[i][2]),
+      role: data[i][4] ? data[i][4].toString() : 'tuteur',
+      projectIds: parseProjectIds(data[i][5]),
+      email: text(data[i][6]),
+      chefProjectIds: parseProjectIds(data[i][9])
+    });
+  }
+  return members;
+}
+
+function isChefOf(member, projectId) {
+  return (member.role === 'chef_projet' || member.role === 'bureau') && member.chefProjectIds.indexOf(projectId) !== -1;
+}
+
+function requesterIsBureau(postData) {
+  try {
+    if (!verifySessionToken(postData.requesterId, postData.token)) return false;
+  } catch (authErr) {
+    return false;
+  }
+  var user = findVoteUser(readVoteUsers(), postData.requesterId);
+  return !!user && user.role === 'bureau';
+}
+
+// Contenus qui ont leur propre action avec vérification : jamais modifiables par l'enregistrement générique.
+function siteContentRefusal(postData) {
+  if (postData.key === PUBLIC_BUREAU_KEY || postData.key === MANAGED_CHEFS_KEY || !requesterIsBureau(postData)) {
+    return { success: false, code: 'forbidden', error: 'Action réservée au Bureau. Reconnectez-vous si votre session a expiré.' };
+  }
+  return null;
+}
+
+function handleTeamAction(action, postData) {
+  if (TEAM_ACTIONS.indexOf(action) === -1) return null;
+  var authenticated = false;
+  try {
+    authenticated = verifySessionToken(postData.requesterId, postData.token);
+  } catch (authErr) {
+    authenticated = false;
+  }
+  if (!authenticated) {
+    return voteFail('unauthenticated', 'Votre session doit être renouvelée. Reconnectez-vous pour continuer.');
+  }
+  var lock = action === 'teamGet' ? null : LockService.getScriptLock();
+  try {
+    if (lock) lock.waitLock(15000);
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    var members = readTeamMembers(sheet);
+    var user = findVoteUser(members, postData.requesterId);
+    if (!user) return voteFail('forbidden', 'Compte introuvable.');
+    var ctx = { user: user, members: members, sheet: sheet, isBureau: user.role === 'bureau' };
+    if (!ctx.isBureau && user.role !== 'chef_projet') return voteFail('forbidden', 'Page réservée au Bureau et aux chefs de projet.');
+    if (action === 'teamGet') return teamGet(ctx);
+    if (action === 'teamSetChefs') return teamSetChefs(ctx, postData);
+    if (!ctx.isBureau) return voteFail('forbidden', 'Action réservée au Bureau.');
+    if (action === 'teamSetBureau') return teamSetBureau(ctx, postData);
+    if (action === 'teamSaveMember') return teamSaveMember(ctx, postData);
+    if (action === 'teamRemoveMember') return teamRemoveMember(ctx, postData);
+    if (action === 'teamSendAccess') return teamSendAccess(ctx, postData);
+    return teamSavePublicBureau(postData);
+  } catch (err) {
+    return voteFail('error', err.toString());
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+function teamGet(ctx) {
+  return {
+    success: true,
+    isBureau: ctx.isBureau,
+    projectIds: ctx.isBureau ? CHILDREN_PROJECT_IDS : CHILDREN_PROJECT_IDS.filter(function(id) { return isChefOf(ctx.user, id); }),
+    members: ctx.members.map(function(m) {
+      var out = { id: m.id, name: m.name, role: m.role, projectIds: m.projectIds, chefProjectIds: m.chefProjectIds };
+      // Identifiants et adresses e-mail : pour le Bureau seulement.
+      if (ctx.isBureau) {
+        out.login = m.login;
+        out.email = m.email;
+      }
+      return out;
+    })
+  };
+}
+
+// Comptes désignés par une liste d'identifiants, sans doublon ; null si la liste est invalide ou contient un inconnu.
+function teamPick(ctx, ids) {
+  if (ids === undefined || ids === null) return [];
+  if (!Array.isArray(ids) || ids.length > TEAM_MAX_CHANGES) return null;
+  var picked = [];
+  for (var i = 0; i < ids.length; i++) {
+    var member = findVoteUser(ctx.members, ids[i]);
+    if (!member) return null;
+    if (picked.indexOf(member) === -1) picked.push(member);
+  }
+  return picked;
+}
+
+// « 4, 7 » avec une espace : « 4,7 » serait lu comme le nombre 4,7 par un Sheet en français.
+function teamWriteProjects(ctx, member, column, ids) {
+  ctx.sheet.getRange(member.row, column).setValue(ids.join(', '));
+}
+
+function teamSetChefs(ctx, postData) {
+  var projectId = parseInt(postData.projectId, 10);
+  if (CHILDREN_PROJECT_IDS.indexOf(projectId) === -1) return voteFail('invalid', 'Projet inconnu.');
+  if (!ctx.isBureau && !isChefOf(ctx.user, projectId)) return voteFail('forbidden', 'Vous ne pouvez confier que vos propres projets.');
+  var add = teamPick(ctx, postData.addIds);
+  var remove = teamPick(ctx, postData.removeIds);
+  if (!add || !remove) return voteFail('invalid', 'Membre introuvable.');
+  if (add.length + remove.length === 0) return voteFail('invalid', 'Aucun changement à enregistrer.');
+  if (add.some(function(m) { return remove.indexOf(m) !== -1; })) return voteFail('invalid', 'Un membre ne peut pas être ajouté et retiré à la fois.');
+  if (!ctx.isBureau && remove.some(function(m) { return m.id !== ctx.user.id; })) {
+    return voteFail('forbidden', "Vous pouvez vous retirer, mais seul le Bureau peut retirer un autre chef de projet.");
+  }
+  var remaining = ctx.members.filter(function(m) {
+    return add.indexOf(m) !== -1 || (isChefOf(m, projectId) && remove.indexOf(m) === -1);
+  });
+  if (remaining.length === 0) return voteFail('conflict', 'Le projet doit garder au moins un chef de projet. Choisissez d\'abord un successeur.');
+
+  // Noté avant les changements de rôle : si l'exécution s'arrête en route, les pages publiques lisent déjà le Sheet.
+  var managed = getSiteContentInternal(MANAGED_CHEFS_KEY);
+  if (!Array.isArray(managed)) managed = [];
+  if (managed.indexOf(projectId) === -1) saveSiteContentInternal(MANAGED_CHEFS_KEY, managed.concat([projectId]));
+
+  add.forEach(function(m) {
+    if (m.chefProjectIds.indexOf(projectId) === -1) teamWriteProjects(ctx, m, 10, m.chefProjectIds.concat([projectId]));
+    if (m.projectIds.indexOf(projectId) === -1) {
+      // Un tuteur quitte son ancien projet ; un responsable garde les siens.
+      teamWriteProjects(ctx, m, 6, m.role === 'tuteur' ? [projectId] : m.projectIds.concat([projectId]));
+    }
+    if (m.role !== 'bureau' && m.role !== 'chef_projet') ctx.sheet.getRange(m.row, 5).setValue('chef_projet');
+  });
+  remove.forEach(function(m) {
+    if (m.chefProjectIds.indexOf(projectId) === -1) return;
+    var left = m.chefProjectIds.filter(function(id) { return id !== projectId; });
+    teamWriteProjects(ctx, m, 10, left);
+    if (left.length > 0) {
+      teamWriteProjects(ctx, m, 6, m.projectIds.filter(function(id) { return id !== projectId; }));
+    } else if (m.role === 'chef_projet') {
+      // Plus aucun projet à gérer : il redevient tuteur et reste rattaché à son projet.
+      ctx.sheet.getRange(m.row, 5).setValue('tuteur');
+    }
+  });
+  return { success: true };
+}
+
+function teamSetBureau(ctx, postData) {
+  var add = teamPick(ctx, postData.addIds);
+  var remove = teamPick(ctx, postData.removeIds);
+  if (!add || !remove) return voteFail('invalid', 'Membre introuvable.');
+  if (add.length + remove.length === 0) return voteFail('invalid', 'Aucun changement à enregistrer.');
+  if (add.some(function(m) { return remove.indexOf(m) !== -1; })) return voteFail('invalid', 'Un membre ne peut pas être ajouté et retiré à la fois.');
+  var remaining = ctx.members.filter(function(m) {
+    return add.indexOf(m) !== -1 || (m.role === 'bureau' && remove.indexOf(m) === -1);
+  });
+  if (remaining.length === 0) return voteFail('conflict', "Il doit rester au moins un membre du Bureau : sinon plus personne ne pourrait gérer le site.");
+  // Les nouveaux d'abord : le Sheet n'est à aucun moment sans Bureau.
+  add.forEach(function(m) { ctx.sheet.getRange(m.row, 5).setValue('bureau'); });
+  remove.forEach(function(m) {
+    if (m.role === 'bureau') ctx.sheet.getRange(m.row, 5).setValue(m.chefProjectIds.length > 0 ? 'chef_projet' : 'tuteur');
+  });
+  return { success: true };
+}
+
+function teamUniqueLogin(members, name) {
+  var base = nomineeSlug(name).replace(/-/g, '.') || 'membre';
+  // La réinitialisation du mot de passe accepte l'identifiant ou l'id : le nouvel identifiant ne doit croiser aucun des deux.
+  var taken = {};
+  members.forEach(function(m) {
+    taken[m.login.toLowerCase()] = true;
+    taken[m.id.toLowerCase()] = true;
+  });
+  var login = base;
+  for (var n = 2; taken[login]; n++) login = base + n;
+  return login;
+}
+
+// Première ligne libre sous le dernier membre. appendRow ne convient pas seul : des cases à cocher déjà posées plus bas
+// (colonne H) comptent comme des lignes remplies et le nouveau compte partirait tout en bas du Sheet.
+function teamAppendRow(sheet, cells) {
+  var data = sheet.getDataRange().getValues();
+  var last = 0;
+  for (var i = 0; i < data.length; i++) {
+    for (var c = 0; c < data[i].length; c++) {
+      if (c !== 7 && data[i][c] !== '' && data[i][c] !== null && data[i][c] !== undefined) last = i + 1;
+    }
+  }
+  if (last >= data.length) {
+    sheet.appendRow(cells);
+    return last + 1;
+  }
+  for (var k = 0; k < cells.length; k++) sheet.getRange(last + 1, k + 1).setValue(cells[k]);
+  return last + 1;
+}
+
+function teamSaveMember(ctx, postData) {
+  var name = cleanFreeText(postData.name, TEAM_NAME_MAX);
+  if (name.length < 2) return voteFail('invalid', 'Le nom est obligatoire.');
+  var email = String(postData.email || '').trim();
+  if (email !== '' && !/^[A-Za-z0-9][^\s@,;]*@[^\s@,;]+\.[^\s@,;]+$/.test(email)) return voteFail('invalid', "L'adresse e-mail n'est pas valide.");
+  if (email !== '') {
+    var twin = ctx.members.filter(function(m) { return m.email.toLowerCase() === email.toLowerCase() && m.id !== String(postData.userId || ''); })[0];
+    if (twin) return voteFail('conflict', 'Cette adresse est déjà celle de ' + twin.name + '.');
+  }
+  // projectId absent : inchangé. null : aucun projet.
+  var hasProject = postData.projectId !== undefined;
+  var projectId = postData.projectId === null || !hasProject ? null : parseInt(postData.projectId, 10);
+  if (projectId !== null && CHILDREN_PROJECT_IDS.indexOf(projectId) === -1) return voteFail('invalid', 'Projet inconnu.');
+
+  if (postData.userId) {
+    var member = findVoteUser(ctx.members, postData.userId);
+    if (!member) return voteFail('not_found', 'Compte introuvable.');
+    ctx.sheet.getRange(member.row, 2).setValue(name);
+    ctx.sheet.getRange(member.row, 7).setValue(email);
+    // Un chef garde toujours les projets qu'il gère.
+    if (hasProject) {
+      var kept = member.role === 'chef_projet' ? member.chefProjectIds.slice() : [];
+      if (projectId !== null && kept.indexOf(projectId) === -1) kept.unshift(projectId);
+      teamWriteProjects(ctx, member, 6, kept);
+    }
+    return { success: true, id: member.id };
+  }
+
+  if (email === '') return voteFail('invalid', "L'adresse e-mail est obligatoire : c'est là que partent les accès.");
+  var id = newRowId('m');
+  var login = teamUniqueLogin(ctx.members, name);
+  // Mot de passe inconnu de tous en attendant l'envoi des accès, qui en génère un nouveau.
+  var row = teamAppendRow(ctx.sheet, [id, name, login, hashPassword(id, Utilities.getUuid()), 'tuteur', projectId === null ? '' : String(projectId), email, false, '', '']);
+  var sent = teamMailAccess(ctx.sheet, { row: row, id: id, name: name, login: login, email: email });
+  return { success: true, id: id, login: login, mailSent: sent };
+}
+
+// Nouveau mot de passe temporaire envoyé par e-mail. L'ancien reste valable si l'envoi échoue.
+function teamMailAccess(sheet, member) {
+  var password = Utilities.getUuid().replace(/-/g, '').substring(0, 10);
+  var hash = hashPassword(member.id, password);
+  try {
+    envoyerIdentifiants(sheet, member.row, member.name, member.email, member.login, password);
+  } catch (err) {
+    Logger.log("Accès non envoyés : " + err.toString());
+    return false;
+  }
+  sheet.getRange(member.row, 4).setValue(hash);
+  sheet.getRange(member.row, 8).setValue(true);
+  return true;
+}
+
+function teamSendAccess(ctx, postData) {
+  var member = findVoteUser(ctx.members, postData.userId);
+  if (!member) return voteFail('not_found', 'Compte introuvable.');
+  if (!member.email || !member.login) return voteFail('invalid', "Ce compte n'a pas d'adresse e-mail ou pas d'identifiant.");
+  if (!teamMailAccess(ctx.sheet, member)) return voteFail('error', "L'e-mail n'a pas pu partir. Le mot de passe actuel reste valable.");
+  return { success: true };
+}
+
+function teamRemoveMember(ctx, postData) {
+  var member = findVoteUser(ctx.members, postData.userId);
+  if (!member) return voteFail('not_found', 'Compte introuvable.');
+  if (member.id === ctx.user.id) return voteFail('forbidden', 'Vous ne pouvez pas supprimer votre propre compte.');
+  if (member.role === 'bureau') return voteFail('conflict', "Retirez d'abord cette personne du Bureau.");
+  var orphan = CHILDREN_PROJECT_IDS.some(function(projectId) {
+    return isChefOf(member, projectId) && !ctx.members.some(function(m) { return m !== member && isChefOf(m, projectId); });
+  });
+  if (orphan) return voteFail('conflict', "Cette personne est le seul chef d'un projet. Confiez d'abord le projet à quelqu'un d'autre.");
+  ctx.sheet.deleteRow(member.row);
+  return { success: true };
+}
+
+// Cartes du Bureau affichées sur la page publique « Association ».
+function teamSavePublicBureau(postData) {
+  var list = postData.members;
+  if (!Array.isArray(list) || list.length === 0 || list.length > TEAM_PUBLIC_BUREAU_MAX) {
+    return voteFail('invalid', 'Le Bureau doit compter entre 1 et ' + TEAM_PUBLIC_BUREAU_MAX + ' membres.');
+  }
+  var clean = [];
+  for (var i = 0; i < list.length; i++) {
+    var m = list[i] || {};
+    var photo = String(m.photo || '').trim();
+    var linkedin = String(m.linkedin || '').trim();
+    var entry = {
+      id: String(m.id || '').replace(/[^A-Za-z0-9_-]/g, '').substring(0, 60) || newRowId('b'),
+      firstName: cleanFreeText(m.firstName, TEAM_NAME_MAX),
+      lastName: cleanFreeText(m.lastName, TEAM_NAME_MAX),
+      role: cleanFreeText(m.role, 80),
+      photo: photo,
+      linkedin: linkedin
+    };
+    if (!entry.firstName || !entry.role) return voteFail('invalid', 'Le prénom et le rôle sont obligatoires.');
+    if (photo !== '' && !/^\/images\/[A-Za-z0-9_\-\/.]{1,200}$/.test(photo)) return voteFail('invalid', "La photo n'a pas pu être enregistrée.");
+    if (linkedin !== '' && !/^https:\/\/[^\s"'<>]{1,300}$/.test(linkedin)) return voteFail('invalid', 'Le lien LinkedIn doit commencer par https://');
+    clean.push(entry);
+  }
+  saveSiteContentInternal(PUBLIC_BUREAU_KEY, clean);
+  return { success: true, members: clean };
+}
+
+// Noms des chefs, par projet, pour les pages publiques (seulement les projets passés par la page « Équipe »).
+function publicProjectChefs() {
+  var out = {};
+  try {
+    var managed = getSiteContentInternal(MANAGED_CHEFS_KEY);
+    if (!Array.isArray(managed) || managed.length === 0) return out;
+    var members = readTeamMembers(SpreadsheetApp.getActiveSpreadsheet().getSheets()[0]);
+    managed.forEach(function(projectId) {
+      out[projectId] = members.filter(function(m) { return isChefOf(m, projectId); }).map(function(m) { return m.name; });
+    });
+  } catch (err) {
+    Logger.log('Chefs de projet publics illisibles : ' + err.toString());
+  }
+  return out;
+}
+
+// ==========================================
 // 4. ENVOI DE MAIL DYNAMIQUE SUR CASE À COCHER
 // ==========================================
 // FONCTION D'ENVOI D'E-MAIL PAR CASE À COCHER
@@ -3770,110 +4133,114 @@ function envoyerMailAcces(e) {
       return;
     }
     
-    var sujet = "Phoenix EDC - Vos accès à votre espace planning";
-    var siteUrl = "https://www.phoenix-egalite-des-chances.com/planning";
-    
-    var messageTexte = "Bonjour " + nom + ",\n\n"
-      + "Bienvenue dans l'équipe Phoenix Égalité des Chances !\n\n"
-      + "Voici vos identifiants personnels pour accéder à votre espace de gestion et planning :\n\n"
-      + "• Identifiant (Login) : " + login + "\n"
-      + "• Mot de passe : " + mdp + "\n\n"
-      + "Pour vous connecter, rendez-vous sur le planning en ligne :\n"
-      + siteUrl + "\n\n"
-      + "En cas de difficulté pour vous connecter ou pour toute question, vous pouvez contacter directement Sohel à l'adresse suivante : haggui.sohel@gmail.com (ou répondre simplement à cet e-mail).\n\n"
-      + "À très vite,\n"
-      + "L'équipe Phoenix Égalité des Chances\n"
-      + "phoenixedc.asso@gmail.com";
-
-    var messageHtml = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #222; max-width: 580px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
-        <div style="background-color: #1A103C; padding: 24px; text-align: center;">
-          <h2 style="color: #ffffff; margin: 0; text-transform: uppercase; font-size: 17px; letter-spacing: 2px; font-weight: 800;">Phoenix Égalité des Chances</h2>
-          <p style="color: #cbd5e1; margin: 6px 0 0 0; font-size: 12px;">Espace Tuteurs & Bénévoles</p>
-        </div>
-        
-        <div style="padding: 28px 24px; line-height: 1.6;">
-          <p style="font-size: 15px; margin-top: 0;">Bonjour <strong>${nom}</strong>,</p>
-          <p style="font-size: 14px; color: #4b5563;">Bienvenue dans l'équipe ! Voici vos identifiants personnels pour vous connecter à votre espace tuteur sur notre site :</p>
-          
-          <div style="background-color: #f8fafc; padding: 18px 20px; border-radius: 10px; margin: 22px 0; border: 1px solid #e2e8f0; border-left: 4px solid #FF6B00;">
-            <p style="margin: 4px 0; font-size: 14px; color: #1e293b;">
-              <strong style="color: #0f172a;">Identifiant :</strong> 
-              <span style="font-family: monospace; font-size: 15px; background-color: #e2e8f0; padding: 2px 8px; border-radius: 4px; margin-left: 6px; color: #0f172a;">${login}</span>
-            </p>
-            <p style="margin: 10px 0 4px 0; font-size: 14px; color: #1e293b;">
-              <strong style="color: #0f172a;">Mot de passe :</strong> 
-              <span style="font-family: monospace; font-size: 15px; background-color: #e2e8f0; padding: 2px 8px; border-radius: 4px; margin-left: 6px; color: #0f172a;">${mdp}</span>
-            </p>
-          </div>
-          
-          <div style="text-align: center; margin: 28px 0 20px 0;">
-            <!--[if mso]>
-            <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${siteUrl}" style="height:42px;v-text-anchor:middle;width:220px;" arcsize="50%" stroke="f" fillcolor="#FF6B00">
-            <w:anchorlock/>
-            <center>
-            <![endif]-->
-            <a href="${siteUrl}" target="_blank" style="display: inline-block; background-color: #FF6B00; background-image: linear-gradient(135deg, #FF6B00, #7C3AED); color: #ffffff !important; padding: 12px 28px; border-radius: 50px; font-weight: bold; font-size: 14px; text-decoration: none; box-shadow: 0 4px 12px rgba(255, 107, 0, 0.25);">
-              Accéder au Planning &rarr;
-            </a>
-            <!--[if mso]>
-            </center>
-            </v:roundrect>
-            <![endif]-->
-          </div>
-
-          <p style="font-size: 12px; color: #64748b; text-align: center; margin-bottom: 20px;">
-            Lien direct : <a href="${siteUrl}" style="color: #FF6B00;">${siteUrl}</a>
-          </p>
-
-          <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #7C3AED; border-radius: 8px; padding: 14px 16px; margin: 20px 0; font-size: 13px; color: #334155; line-height: 1.5;">
-            <strong>Besoin d'aide pour vous connecter ?</strong><br/>
-            En cas de problème technique ou d'identifiant incorrect, vous pouvez contacter directement <strong>Sohel</strong> à l'adresse suivante : <a href="mailto:haggui.sohel@gmail.com" style="color: #7C3AED; font-weight: 600; text-decoration: underline;">haggui.sohel@gmail.com</a> (ou en répondant simplement à cet e-mail).
-          </div>
-          
-          <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0 16px 0;" />
-          
-          <p style="font-size: 14px; margin: 0; color: #334155;">À très bientôt,</p>
-          <p style="font-size: 14px; font-weight: bold; margin: 4px 0 0 0; color: #0f172a;">L'équipe Phoenix Égalité des Chances</p>
-        </div>
-        
-        <div style="background-color: #f8fafc; padding: 14px 20px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #f1f5f9;">
-          Phoenix Égalité des Chances • Support : <a href="mailto:haggui.sohel@gmail.com" style="color: #64748b; text-decoration: underline;">haggui.sohel@gmail.com</a> ou <a href="mailto:phoenixedc.asso@gmail.com" style="color: #64748b; text-decoration: underline;">phoenixedc.asso@gmail.com</a>
-        </div>
-      </div>
-    `;
-    
     try {
-      // 1. Priorité à GmailApp : envoyé depuis l'authentique boîte Gmail, stocké dans les envoyés
-      GmailApp.sendEmail(email.toString().trim(), sujet, messageTexte, {
-        htmlBody: messageHtml,
-        name: "Phoenix Égalité des Chances",
-        replyTo: "phoenixedc.asso@gmail.com"
-      });
-      sheet.getRange(row, COLONNE_CASE_A_COCHER + 1).setValue("Envoyé le " + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy à HH:mm"));
+      envoyerIdentifiants(sheet, row, nom, email, login, mdp);
       protegerMotDePasseLigne(sheet, row);
       return true;
     } catch (error) {
-      // 2. Fallback avec MailApp si le quota ou les permissions GmailApp diffèrent
-      try {
-        MailApp.sendEmail({
-          to: email.toString().trim(),
-          subject: sujet,
-          body: messageTexte,
-          htmlBody: messageHtml,
-          name: "Phoenix Égalité des Chances",
-          replyTo: "phoenixedc.asso@gmail.com"
-        });
-        sheet.getRange(row, COLONNE_CASE_A_COCHER + 1).setValue("Envoyé le " + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy à HH:mm"));
-        protegerMotDePasseLigne(sheet, row);
-        return true;
-      } catch (errFallback) {
-        Logger.log("Erreur lors de l'envoi de l'email : " + errFallback.toString());
-        SpreadsheetApp.getUi().alert("❌ Impossible d'envoyer l'e-mail à la ligne " + row + " : " + errFallback.toString());
-        range.setValue(false);
-      }
+      Logger.log("Erreur lors de l'envoi de l'email : " + error.toString());
+      SpreadsheetApp.getUi().alert("❌ Impossible d'envoyer l'e-mail à la ligne " + row + " : " + error.toString());
+      range.setValue(false);
     }
   }
+}
+
+// Envoie ses identifiants à un membre et note la date d'envoi en colonne I. Lève une erreur si aucun envoi n'aboutit.
+// Partagé par la case à cocher du Sheet et par la page « Équipe » du site.
+function envoyerIdentifiants(sheet, row, nom, email, login, mdp) {
+  var sujet = "Phoenix EDC - Vos accès à votre espace planning";
+  var siteUrl = "https://www.phoenix-egalite-des-chances.com/planning";
+  
+  var messageTexte = "Bonjour " + nom + ",\n\n"
+    + "Bienvenue dans l'équipe Phoenix Égalité des Chances !\n\n"
+    + "Voici vos identifiants personnels pour accéder à votre espace de gestion et planning :\n\n"
+    + "• Identifiant (Login) : " + login + "\n"
+    + "• Mot de passe : " + mdp + "\n\n"
+    + "Pour vous connecter, rendez-vous sur le planning en ligne :\n"
+    + siteUrl + "\n\n"
+    + "En cas de difficulté pour vous connecter ou pour toute question, vous pouvez contacter directement Sohel à l'adresse suivante : haggui.sohel@gmail.com (ou répondre simplement à cet e-mail).\n\n"
+    + "À très vite,\n"
+    + "L'équipe Phoenix Égalité des Chances\n"
+    + "phoenixedc.asso@gmail.com";
+
+  var messageHtml = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #222; max-width: 580px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
+      <div style="background-color: #1A103C; padding: 24px; text-align: center;">
+        <h2 style="color: #ffffff; margin: 0; text-transform: uppercase; font-size: 17px; letter-spacing: 2px; font-weight: 800;">Phoenix Égalité des Chances</h2>
+        <p style="color: #cbd5e1; margin: 6px 0 0 0; font-size: 12px;">Espace Tuteurs & Bénévoles</p>
+      </div>
+      
+      <div style="padding: 28px 24px; line-height: 1.6;">
+        <p style="font-size: 15px; margin-top: 0;">Bonjour <strong>${nom}</strong>,</p>
+        <p style="font-size: 14px; color: #4b5563;">Bienvenue dans l'équipe ! Voici vos identifiants personnels pour vous connecter à votre espace tuteur sur notre site :</p>
+        
+        <div style="background-color: #f8fafc; padding: 18px 20px; border-radius: 10px; margin: 22px 0; border: 1px solid #e2e8f0; border-left: 4px solid #FF6B00;">
+          <p style="margin: 4px 0; font-size: 14px; color: #1e293b;">
+            <strong style="color: #0f172a;">Identifiant :</strong> 
+            <span style="font-family: monospace; font-size: 15px; background-color: #e2e8f0; padding: 2px 8px; border-radius: 4px; margin-left: 6px; color: #0f172a;">${login}</span>
+          </p>
+          <p style="margin: 10px 0 4px 0; font-size: 14px; color: #1e293b;">
+            <strong style="color: #0f172a;">Mot de passe :</strong> 
+            <span style="font-family: monospace; font-size: 15px; background-color: #e2e8f0; padding: 2px 8px; border-radius: 4px; margin-left: 6px; color: #0f172a;">${mdp}</span>
+          </p>
+        </div>
+        
+        <div style="text-align: center; margin: 28px 0 20px 0;">
+          <!--[if mso]>
+          <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${siteUrl}" style="height:42px;v-text-anchor:middle;width:220px;" arcsize="50%" stroke="f" fillcolor="#FF6B00">
+          <w:anchorlock/>
+          <center>
+          <![endif]-->
+          <a href="${siteUrl}" target="_blank" style="display: inline-block; background-color: #FF6B00; background-image: linear-gradient(135deg, #FF6B00, #7C3AED); color: #ffffff !important; padding: 12px 28px; border-radius: 50px; font-weight: bold; font-size: 14px; text-decoration: none; box-shadow: 0 4px 12px rgba(255, 107, 0, 0.25);">
+            Accéder au Planning &rarr;
+          </a>
+          <!--[if mso]>
+          </center>
+          </v:roundrect>
+          <![endif]-->
+        </div>
+
+        <p style="font-size: 12px; color: #64748b; text-align: center; margin-bottom: 20px;">
+          Lien direct : <a href="${siteUrl}" style="color: #FF6B00;">${siteUrl}</a>
+        </p>
+
+        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #7C3AED; border-radius: 8px; padding: 14px 16px; margin: 20px 0; font-size: 13px; color: #334155; line-height: 1.5;">
+          <strong>Besoin d'aide pour vous connecter ?</strong><br/>
+          En cas de problème technique ou d'identifiant incorrect, vous pouvez contacter directement <strong>Sohel</strong> à l'adresse suivante : <a href="mailto:haggui.sohel@gmail.com" style="color: #7C3AED; font-weight: 600; text-decoration: underline;">haggui.sohel@gmail.com</a> (ou en répondant simplement à cet e-mail).
+        </div>
+        
+        <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0 16px 0;" />
+        
+        <p style="font-size: 14px; margin: 0; color: #334155;">À très bientôt,</p>
+        <p style="font-size: 14px; font-weight: bold; margin: 4px 0 0 0; color: #0f172a;">L'équipe Phoenix Égalité des Chances</p>
+      </div>
+      
+      <div style="background-color: #f8fafc; padding: 14px 20px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #f1f5f9;">
+        Phoenix Égalité des Chances • Support : <a href="mailto:haggui.sohel@gmail.com" style="color: #64748b; text-decoration: underline;">haggui.sohel@gmail.com</a> ou <a href="mailto:phoenixedc.asso@gmail.com" style="color: #64748b; text-decoration: underline;">phoenixedc.asso@gmail.com</a>
+      </div>
+    </div>
+  `;
+  
+  var destinataire = email.toString().trim();
+  try {
+    // 1. Priorité à GmailApp : envoyé depuis l'authentique boîte Gmail, stocké dans les envoyés
+    GmailApp.sendEmail(destinataire, sujet, messageTexte, {
+      htmlBody: messageHtml,
+      name: "Phoenix Égalité des Chances",
+      replyTo: "phoenixedc.asso@gmail.com"
+    });
+  } catch (error) {
+    // 2. Fallback avec MailApp si le quota ou les permissions GmailApp diffèrent
+    MailApp.sendEmail({
+      to: destinataire,
+      subject: sujet,
+      body: messageTexte,
+      htmlBody: messageHtml,
+      name: "Phoenix Égalité des Chances",
+      replyTo: "phoenixedc.asso@gmail.com"
+    });
+  }
+  sheet.getRange(row, 9).setValue("Envoyé le " + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy à HH:mm"));
 }
 
 /**

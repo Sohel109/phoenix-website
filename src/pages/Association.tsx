@@ -17,7 +17,6 @@ import {
     Upload, 
     X, 
     Check, 
-    RotateCcw, 
     Camera,
     ChevronDown
 } from 'lucide-react';
@@ -25,15 +24,17 @@ import { usePlanning } from '../context/PlanningContext';
 import { SEO } from '../components/common/SEO';
 import { MaskingTape } from '../components/common/HandDrawnElements';
 import { 
-    defaultBureauMembers,
-
+    cacheBureauMembers,
+    cachedBureauMembers,
     defaultPoles,
+    fetchBureauMembers,
     type BureauMember,
     type PoleTeam,
     type PoleMember
 } from '../data/teamData';
+import { savePublicBureauApi } from '../data/planningData';
+import { fileToJpeg } from '../utils/fileToJpeg';
 
-const LOCAL_STORAGE_KEY = 'phoenix_bureau_members_v1';
 
 function getInitials(name: string): string {
     // Retire les précisions entre parenthèses (ex: "Sohel (Responsable)" -> "Sohel")
@@ -118,16 +119,9 @@ export function Association() {
     const canEdit = Boolean(isBureau && isEditModeActive);
 
     // ─── État des membres du Bureau avec persistance ─────────────────────────
-    const [bureauMembers, setBureauMembers] = useState<BureauMember[]>(() => {
-        try {
-            const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-            }
-        } catch { /* fallback */ }
-        return defaultBureauMembers;
-    });
+    const [bureauMembers, setBureauMembers] = useState<BureauMember[]>(cachedBureauMembers);
+    const [isSavingMembers, setIsSavingMembers] = useState(false);
+    const [memberError, setMemberError] = useState<string | null>(null);
 
     const [editingMember, setEditingMember] = useState<BureauMember | null>(null);
     const [isAddingMember, setIsAddingMember] = useState(false);
@@ -135,81 +129,37 @@ export function Association() {
     const [toastMessage, setToastMessage] = useState('Modifications enregistrées avec succès !');
     const [activePoleId, setActivePoleId] = useState<string | null>(null);
 
-    // Synchronisation intelligente : si le navigateur a des modifications locales, on les envoie au serveur physique
     useEffect(() => {
-        try {
-            const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                    fetch('/api/team/members', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ members: parsed })
-                    })
-                        .then((res) => res.json())
-                        .then((data) => {
-                            if (data?.success && data.members) {
-                                setBureauMembers(data.members);
-                            }
-                        })
-                        .catch(() => {});
-                    return;
-                }
-            }
-        } catch {
-            // fallback
-        }
-
-        // Si aucun cache local, charger depuis le serveur physique
-        fetch('/api/team/members')
-            .then((res) => res.json())
-            .then((data) => {
-                if (data?.success && Array.isArray(data.members) && data.members.length > 0) {
-                    setBureauMembers(data.members);
-                    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data.members));
-                }
-            })
-            .catch(() => {
-                // Mode hors-ligne ou GitHub Pages statique
-            });
+        void fetchBureauMembers().then((members) => {
+            if (members) setBureauMembers(members);
+        });
     }, []);
 
-    // Sauvegarde automatique dans localStorage + serveur local (fichiers physiques pour Git)
-    const saveMembers = async (updated: BureauMember[]) => {
-        setBureauMembers(updated);
+    /** Enregistre le Bureau pour tous les visiteurs. Renvoie false (et garde le formulaire ouvert) si rien n'a été enregistré. */
+    const saveMembers = async (updated: BureauMember[]): Promise<boolean> => {
+        if (!currentUser) return false;
+        setMemberError(null);
+        setIsSavingMembers(true);
         try {
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
-        } catch { /* LocalStorage error handling */ }
-
-        // Tentative de synchronisation physique sur le serveur local
-        try {
-            const res = await fetch('/api/team/members', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ members: updated })
-            });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.members) {
-                    setBureauMembers(data.members);
-                    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data.members));
-                }
-                setToastMessage('✅ Enregistré dans le projet ! Prêt pour Git push.');
-            } else {
-                setToastMessage('Modifications enregistrées dans le navigateur');
+            const withPhotos = await Promise.all(updated.map((m) => persistPhotoIfNeeded(m, 'team')));
+            if (withPhotos.some((m) => m.photo?.startsWith('data:'))) {
+                setMemberError("La photo n'a pas pu être envoyée. Réessayez, ou enregistrez sans photo.");
+                return false;
             }
-        } catch {
-            setToastMessage('Modifications enregistrées dans le navigateur');
-        }
-
-        setShowSuccessToast(true);
-        setTimeout(() => setShowSuccessToast(false), 3500);
-    };
-
-    const handleResetDefault = () => {
-        if (window.confirm("Rétablir la liste officielle par défaut du Bureau ?")) {
-            saveMembers(defaultBureauMembers);
+            const result = await savePublicBureauApi(currentUser.id, withPhotos, currentUser.token ?? '');
+            if (!result.success || !result.members) {
+                setMemberError(result.message || "L'enregistrement a échoué. Réessayez.");
+                return false;
+            }
+            setBureauMembers(result.members);
+            cacheBureauMembers(result.members);
+            const newPhoto = updated.some((m) => m.photo?.startsWith('data:'));
+            setToastMessage(newPhoto ? 'Bureau enregistré. La nouvelle photo apparaîtra dans 1 à 2 minutes.' : 'Bureau enregistré pour tout le monde.');
+            setShowSuccessToast(true);
+            setTimeout(() => setShowSuccessToast(false), 3500);
+            return true;
+        } finally {
+            setIsSavingMembers(false);
         }
     };
 
@@ -262,13 +212,13 @@ export function Association() {
     // Envoie une photo en attente (base64) sur GitHub pour qu'elle devienne un vrai
     // fichier persistant, visible par tout le monde. En local (endpoint absent) ou
     // si l'upload échoue, on garde le base64 tel quel (server.js le gère en local).
-    const persistPhotoIfNeeded = async (person: PoleMember): Promise<PoleMember> => {
+    async function persistPhotoIfNeeded<T extends { id: string; photo?: string }>(person: T, folder: 'poles' | 'team'): Promise<T> {
         if (!person.photo || !person.photo.startsWith('data:image/')) return person;
         try {
             const res = await fetch('/api/upload-image', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ dataUrl: person.photo, folder: 'poles', id: person.id }),
+                body: JSON.stringify({ dataUrl: person.photo, folder, id: person.id }),
             });
             if (res.ok) {
                 const data = await res.json();
@@ -280,7 +230,7 @@ export function Association() {
             /* pas grave : on retombe sur le base64 */
         }
         return person;
-    };
+    }
 
     // N'enregistre QUE le pôle modifié : le serveur (Apps Script, sous verrou)
     // le fusionne dans la liste à jour côté serveur, au lieu que le navigateur
@@ -290,8 +240,8 @@ export function Association() {
     const savePoles = async (updatedPole: PoleTeam) => {
         const resolvedPole: PoleTeam = {
             ...updatedPole,
-            lead: await persistPhotoIfNeeded(updatedPole.lead),
-            members: await Promise.all(updatedPole.members.map(persistPhotoIfNeeded)),
+            lead: await persistPhotoIfNeeded(updatedPole.lead, 'poles'),
+            members: await Promise.all(updatedPole.members.map((m) => persistPhotoIfNeeded(m, 'poles'))),
         };
 
         // Mise à jour optimiste de l'affichage local
@@ -303,7 +253,7 @@ export function Association() {
             const res = await fetch('/api/team/poles', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ pole: resolvedPole })
+                body: JSON.stringify({ pole: resolvedPole, requesterId: currentUser?.id, token: currentUser?.token })
             });
             if (res.ok) {
                 const data = await res.json().catch(() => null);
@@ -315,10 +265,10 @@ export function Association() {
                 }
                 setToastMessage('✅ Pôle enregistré avec succès !');
             } else {
-                setToastMessage('Pôle enregistré dans le navigateur');
+                setToastMessage('Pôle non enregistré en ligne : reconnectez-vous puis réessayez.');
             }
         } catch {
-            setToastMessage('Pôle enregistré dans le navigateur');
+            setToastMessage('Pôle non enregistré en ligne : reconnectez-vous puis réessayez.');
         }
         setShowSuccessToast(true);
         setTimeout(() => setShowSuccessToast(false), 3500);
@@ -642,6 +592,7 @@ export function Association() {
                                 <button
                                     type="button"
                                     onClick={() => {
+                                        setMemberError(null);
                                         setIsAddingMember(true);
                                         setEditingMember({
                                             id: `member-${Date.now()}`,
@@ -656,14 +607,6 @@ export function Association() {
                                 >
                                     <Plus size={14} />
                                     <span>Ajouter un membre</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleResetDefault}
-                                    title="Rétablir les membres par défaut du guide"
-                                    className="p-2.5 rounded-full bg-white border border-[#ECDDFD] text-slate-700 hover:text-black transition-colors shadow-soft"
-                                >
-                                    <RotateCcw size={15} />
                                 </button>
                             </div>
                         )}
@@ -692,6 +635,7 @@ export function Association() {
                                         <button
                                             type="button"
                                             onClick={() => {
+                                                setMemberError(null);
                                                 setIsAddingMember(false);
                                                 setEditingMember(member);
                                             }}
@@ -930,12 +874,10 @@ export function Association() {
                                     return;
                                 }
 
-                                if (isAddingMember) {
-                                    saveMembers([...bureauMembers, editingMember]);
-                                } else {
-                                    saveMembers(bureauMembers.map(m => m.id === editingMember.id ? editingMember : m));
-                                }
-                                setEditingMember(null);
+                                const updated = isAddingMember
+                                    ? [...bureauMembers, editingMember]
+                                    : bureauMembers.map(m => m.id === editingMember.id ? editingMember : m);
+                                void saveMembers(updated).then((saved) => { if (saved) setEditingMember(null); });
                             }}
                             className="space-y-4"
                         >
@@ -967,12 +909,9 @@ export function Association() {
                                                 onChange={(e) => {
                                                     const file = e.target.files?.[0];
                                                     if (file) {
-                                                        const reader = new FileReader();
-                                                        reader.onload = (event) => {
-                                                            const base64 = event.target?.result as string;
-                                                            setEditingMember({ ...editingMember, photo: base64 });
-                                                        };
-                                                        reader.readAsDataURL(file);
+                                                        void fileToJpeg(file, 600)
+                                                            .then((photo) => setEditingMember((m) => (m ? { ...m, photo } : m)))
+                                                            .catch(() => setMemberError('Cette image est illisible. Choisissez un JPG ou un PNG.'));
                                                     }
                                                 }}
                                             />
@@ -1048,15 +987,18 @@ export function Association() {
                                 />
                             </div>
 
+                            {memberError && <p role="alert" className="text-sm text-rose-700">{memberError}</p>}
+
                             {/* Boutons d'action du formulaire */}
                             <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
                                 {!isAddingMember && bureauMembers.length > 1 && (
                                     <button
                                         type="button"
+                                        disabled={isSavingMembers}
                                         onClick={() => {
                                             if (window.confirm(`Supprimer ${editingMember.firstName} du Bureau ?`)) {
-                                                saveMembers(bureauMembers.filter(m => m.id !== editingMember.id));
-                                                setEditingMember(null);
+                                                void saveMembers(bureauMembers.filter(m => m.id !== editingMember.id))
+                                                    .then((saved) => { if (saved) setEditingMember(null); });
                                             }
                                         }}
                                         className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700 font-bold"
@@ -1076,9 +1018,10 @@ export function Association() {
                                     </button>
                                     <button
                                         type="submit"
-                                        className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors shadow-xs"
+                                        disabled={isSavingMembers}
+                                        className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors shadow-xs disabled:opacity-60"
                                     >
-                                        Enregistrer
+                                        {isSavingMembers ? 'Enregistrement...' : 'Enregistrer'}
                                     </button>
                                 </div>
                             </div>

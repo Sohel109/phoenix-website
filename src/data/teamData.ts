@@ -27,33 +27,37 @@ export interface PoleTeam {
 
 export const defaultBureauMembers: BureauMember[] = bureauMembersRaw as BureauMember[];
 
-export function getBureauPresident(): { name: string; role: string } {
-    try {
-        const saved = typeof window !== 'undefined' ? localStorage.getItem('phoenix_bureau_members_v1') : null;
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-                const pres = parsed.find(
-                    (m: BureauMember) =>
-                        m.role &&
-                        (m.role.toLowerCase().trim() === 'président' ||
-                         m.role.toLowerCase().trim() === 'présidente' ||
-                         (m.role.toLowerCase().includes('président') && !m.role.toLowerCase().includes('vice')))
-                );
-                if (pres) {
-                    const fullName = `${pres.firstName || ''} ${pres.lastName || ''}`.trim();
-                    return {
-                        name: fullName || 'Président(e)',
-                        role: pres.role || 'Président(e)'
-                    };
-                }
-            }
-        }
-    } catch {
-        /* fallback */
-    }
+// v2 : l'ancienne clé pouvait contenir des modifications jamais envoyées au serveur.
+const BUREAU_CACHE_KEY = 'phoenix_bureau_members_v2';
 
-    const pres = defaultBureauMembers.find(
+/** Dernière liste du Bureau connue de ce navigateur, sinon celle écrite dans le site. */
+export function cachedBureauMembers(): BureauMember[] {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(BUREAU_CACHE_KEY) ?? 'null');
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch { /* stockage indisponible */ }
+    return defaultBureauMembers;
+}
+
+export function cacheBureauMembers(members: BureauMember[]) {
+    try { localStorage.setItem(BUREAU_CACHE_KEY, JSON.stringify(members)); } catch { /* stockage indisponible */ }
+}
+
+/** Liste du Bureau enregistrée dans le Sheet. null si elle est injoignable ou si rien n'a encore été enregistré. */
+export async function fetchBureauMembers(): Promise<BureauMember[] | null> {
+    try {
+        const res = await fetch(`${import.meta.env.VITE_API_URL || ''}/api/team/members`);
+        const data = await res.json();
+        if (!data?.success || !Array.isArray(data.members) || data.members.length === 0) return null;
+        cacheBureauMembers(data.members);
+        return data.members;
+    } catch {
+        return null;
+    }
+}
+
+export function getBureauPresident(): { name: string; role: string } {
+    const pres = cachedBureauMembers().find(
         m =>
             m.role &&
             (m.role.toLowerCase().trim() === 'président' ||

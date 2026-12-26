@@ -6,6 +6,8 @@ import { parseChildrenData } from './childrenResponse';
 import { parseGouterData } from './gouterResponse';
 import { parseExemptionsData, parseImportResult, parseManualHoursData } from './hoursResponse';
 import { isActiveBiweekly } from './biweekly';
+import { parseTeam, type TeamData } from './teamResponse';
+import type { BureauMember } from './teamData';
 import { parseSessionChanges, type SessionChange } from './sessionCalendar';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -608,6 +610,49 @@ export async function fetchNewsPhotoApi(requesterId: string, id: string, photoId
 export async function setNewsPublisherApi(requesterId: string, userId: string, allowed: boolean, token: string): Promise<ApiResult> {
     const { success, message, code } = await postNewsAction({ action: 'newsSetPublisher', requesterId, userId, allowed, token });
     return { success, message, code };
+}
+
+// ─── Équipe : comptes, chefs de projet, Bureau ────────────────────────────────
+
+const TEAM_UNAVAILABLE = "La gestion de l'équipe n'est pas disponible pour le moment.";
+
+export async function fetchTeam(requesterId: string, token: string): Promise<{ ok: true; data: TeamData } | { ok: false; message: string; code?: string }> {
+    const result = await postPlanningAction({ action: 'teamGet', requesterId, token }, TEAM_UNAVAILABLE);
+    if (!result.success) return { ok: false, message: result.message || TEAM_UNAVAILABLE, code: result.code };
+    const data = parseTeam(result.data);
+    return data ? { ok: true, data } : { ok: false, message: TEAM_UNAVAILABLE };
+}
+
+async function postTeamAction(body: Record<string, unknown>): Promise<ApiResult & { data?: Record<string, unknown> }> {
+    const { success, message, code, data } = await postPlanningAction(body, TEAM_UNAVAILABLE);
+    return { success, message, code, data };
+}
+
+/** Ajoute et retire des chefs d'un projet en une fois (Bureau, ou chef du projet pour se faire remplacer). */
+export const setProjectChefsApi = (requesterId: string, projectId: number, addIds: string[], removeIds: string[], token: string) =>
+    postTeamAction({ action: 'teamSetChefs', requesterId, projectId, addIds, removeIds, token });
+
+/** Donne ou retire l'accès Bureau. */
+export const setBureauApi = (requesterId: string, addIds: string[], removeIds: string[], token: string) =>
+    postTeamAction({ action: 'teamSetBureau', requesterId, addIds, removeIds, token });
+
+/** Crée un compte (sans `userId`) ou modifie un compte existant. `projectId` absent : projet inchangé. */
+export const saveTeamMemberApi = (
+    requesterId: string,
+    fields: { userId?: string; name: string; email: string; projectId?: number | null },
+    token: string
+) => postTeamAction({ action: 'teamSaveMember', requesterId, ...fields, token });
+
+export const removeTeamMemberApi = (requesterId: string, userId: string, token: string) =>
+    postTeamAction({ action: 'teamRemoveMember', requesterId, userId, token });
+
+export const sendTeamAccessApi = (requesterId: string, userId: string, token: string) =>
+    postTeamAction({ action: 'teamSendAccess', requesterId, userId, token });
+
+/** Enregistre les cartes du Bureau de la page « Association ». */
+export async function savePublicBureauApi(requesterId: string, members: BureauMember[], token: string): Promise<ApiResult & { members?: BureauMember[] }> {
+    const { success, message, code, data } = await postTeamAction({ action: 'teamSavePublicBureau', requesterId, members, token });
+    return { success, message, code, members: data && Array.isArray(data.members) ? (data.members as BureauMember[]) : undefined };
 }
 
 export async function castVoteApi(voterId: string, candidateId: string, token: string): Promise<{ success: boolean; message: string; code?: string }> {

@@ -33,7 +33,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
         try {
-            const { pole } = req.body;
+            const { pole, requesterId, token } = req.body;
             if (!pole || typeof pole !== 'object' || !pole.id) {
                 return res.status(400).json({ success: false, error: 'Format invalide: pole doit être un objet avec un id' });
             }
@@ -42,7 +42,7 @@ export default async function handler(req, res) {
             const response = await fetch(GOOGLE_APPS_SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'updateSiteContentEntry', key: 'poles', entryId: pole.id, entry: pole }),
+                body: JSON.stringify({ action: 'updateSiteContentEntry', key: 'poles', entryId: pole.id, entry: pole, requesterId, token }),
             });
             const data = await response.json();
             if (!data.success) {
