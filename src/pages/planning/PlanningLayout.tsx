@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { LogOut, ChevronLeft, CalendarCheck, Bell, Calendar, Clock, UserCheck, Globe, CheckSquare, FileText } from 'lucide-react';
 import { usePlanning } from '../../context/PlanningContext';
+import { roleLabel } from '../../data/roleLabel';
 import { usePlanningNotifications } from '../../hooks/usePlanningNotifications';
 import { PlanningNotificationsDrawer } from '../../components/planning/PlanningNotificationsDrawer';
 
@@ -124,7 +125,7 @@ export function PlanningLayout({ children, showBack = true, backTo = '/planning'
                                 <div className="hidden xl:flex flex-col items-end">
                                     <span className="text-xs sm:text-sm font-bold text-white leading-tight">{currentUser.name}</span>
                                     <span className="text-[10px] text-[#EC602B] font-school font-bold tracking-widest uppercase">
-                                        {currentUser.role === 'bureau' ? 'Bureau' : currentUser.role === 'chef_projet' ? 'Chef de Projet' : 'Tuteur'}
+                                        {roleLabel(currentUser.role, currentUser.isGuardian)}
                                     </span>
                                 </div>
 

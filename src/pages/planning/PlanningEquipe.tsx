@@ -147,7 +147,7 @@ export function PlanningEquipe() {
 
                             <section>
                                 <h2 className={sectionTitle}>Comptes</h2>
-                                <TeamAccountsCard members={members} requesterId={currentUser.id} token={token} disabled={loading} onDone={done} />
+                                <TeamAccountsCard members={members} guardianId={data.guardianId} requesterId={currentUser.id} token={token} disabled={loading} onDone={done} />
                             </section>
                         </>
                     )}

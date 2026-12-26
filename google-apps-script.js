@@ -595,6 +595,7 @@ function doPost(e) {
         role: data[i][4].toString(),
         projectIds: projectIds
       };
+      if (user.role === 'bureau' && siteGuardianId() === user.id) user.isGuardian = true;
       try {
         user.token = createSessionToken(user.id);
       } catch (tokenErr) {
@@ -3722,7 +3723,7 @@ function installerSauvegardeHebdo() {
 // Un chef de projet peut nommer d'autres chefs sur ses projets, se retirer, créer un compte de tuteur et envoyer leurs
 // premiers accès aux tuteurs de ses projets. Tout le reste est réservé au Bureau.
 // Rôle et projets du demandeur sont toujours relus dans le Sheet, jamais pris dans la requête.
-var TEAM_ACTIONS = ['teamGet', 'teamSetChefs', 'teamSetBureau', 'teamSaveMember', 'teamRemoveMember', 'teamSendAccess', 'teamSavePublicBureau'];
+var TEAM_ACTIONS = ['teamGet', 'teamSetChefs', 'teamSetBureau', 'teamSaveMember', 'teamRemoveMember', 'teamSendAccess', 'teamSavePublicBureau', 'teamSetGuardian'];
 var TEAM_MAX_CHANGES = 20;
 var TEAM_NAME_MAX = 60;
 var TEAM_PUBLIC_BUREAU_MAX = 20;
@@ -3730,6 +3731,34 @@ var PUBLIC_BUREAU_KEY = 'bureauMembers';
 // Projets dont les chefs ont été changés depuis le site : pour ceux-là, les pages publiques affichent les noms du Sheet.
 // Les autres gardent les noms écrits dans le site tant que personne n'a fait de passation.
 var MANAGED_CHEFS_KEY = 'projectChefsManaged';
+// « Architecte du site » : grade d'une seule personne, la gérante ou le gérant du site. Son rôle reste « bureau » dans le
+// Sheet, donc tous les droits du Bureau s'appliquent d'office, y compris ceux qui seront ajoutés plus tard.
+var SITE_GUARDIAN_KEY = 'siteGuardian';
+
+function siteGuardianId() {
+  try {
+    return String(getSiteContentInternal(SITE_GUARDIAN_KEY) || '');
+  } catch (err) {
+    return '';
+  }
+}
+
+// Le grade ne vaut que pour un membre du Bureau : s'il le quitte, la place est libre.
+function currentGuardian(members) {
+  var member = findVoteUser(members, siteGuardianId());
+  return member && member.role === 'bureau' ? member : null;
+}
+
+// Le Bureau donne le grade tant que personne ne l'a ; ensuite, seule la personne en place peut le transmettre.
+function teamSetGuardian(ctx, postData) {
+  var guardian = currentGuardian(ctx.members);
+  if (guardian && guardian.id !== ctx.user.id) return voteFail('forbidden', 'Seul ' + guardian.name + ' peut transmettre ce grade.');
+  var member = findVoteUser(ctx.members, postData.userId);
+  if (!member) return voteFail('not_found', 'Compte introuvable.');
+  if (member.role !== 'bureau') return voteFail('invalid', "Ajoutez d'abord cette personne au Bureau.");
+  saveSiteContentInternal(SITE_GUARDIAN_KEY, member.id);
+  return { success: true };
+}
 
 function parseProjectIds(value) {
   var ids = [];
@@ -3777,7 +3806,7 @@ function requesterIsBureau(postData) {
 
 // Contenus qui ont leur propre action avec vérification : jamais modifiables par l'enregistrement générique.
 function siteContentRefusal(postData) {
-  if (postData.key === PUBLIC_BUREAU_KEY || postData.key === MANAGED_CHEFS_KEY || !requesterIsBureau(postData)) {
+  if (postData.key === PUBLIC_BUREAU_KEY || postData.key === MANAGED_CHEFS_KEY || postData.key === SITE_GUARDIAN_KEY || !requesterIsBureau(postData)) {
     return { success: false, code: 'forbidden', error: 'Action réservée au Bureau. Reconnectez-vous si votre session a expiré.' };
   }
   return null;
@@ -3812,6 +3841,7 @@ function handleTeamAction(action, postData) {
     if (action === 'teamSaveMember') return teamSaveMember(ctx, postData);
     if (action === 'teamRemoveMember') return teamRemoveMember(ctx, postData);
     if (action === 'teamSendAccess') return teamSendAccess(ctx, postData);
+    if (action === 'teamSetGuardian') return teamSetGuardian(ctx, postData);
     return teamSavePublicBureau(postData);
   } catch (err) {
     return voteFail('error', err.toString());
@@ -3827,8 +3857,10 @@ function canSendFirstAccess(ctx, member) {
 }
 
 function teamGet(ctx) {
+  var guardian = currentGuardian(ctx.members);
   return {
     success: true,
+    guardianId: guardian ? guardian.id : null,
     isBureau: ctx.isBureau,
     projectIds: ctx.isBureau ? CHILDREN_PROJECT_IDS : CHILDREN_PROJECT_IDS.filter(function(id) { return isChefOf(ctx.user, id); }),
     members: ctx.members.map(function(m) {
