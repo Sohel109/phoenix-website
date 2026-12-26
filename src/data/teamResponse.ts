@@ -20,6 +20,8 @@ export interface TeamData {
     /** Projets dont le demandeur peut changer les chefs. */
     projectIds: number[];
     members: TeamMember[];
+    /** Membre qui a le grade « Gardien du Phoenix », ou null. */
+    guardianId: string | null;
 }
 
 const numbers = (value: unknown): number[] => (Array.isArray(value) ? value.filter((v): v is number => typeof v === 'number') : []);
@@ -42,7 +44,7 @@ export function parseTeam(raw: unknown): TeamData | null {
             canSendFirstAccess: m.canSendFirstAccess === true,
         });
     }
-    return { isBureau: d.isBureau, projectIds: numbers(d.projectIds), members };
+    return { isBureau: d.isBureau, projectIds: numbers(d.projectIds), members, guardianId: optionalText(d.guardianId) ?? null };
 }
 
 export function isChefOf(member: TeamMember, projectId: number): boolean {

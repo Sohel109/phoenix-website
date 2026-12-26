@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Calendar, CalendarCheck, User, CheckSquare, FileText, Sparkles, Bell, Globe, ArrowRight, Award, ClipboardCheck, Cookie, Newspaper, UserCog } from 'lucide-react';
 import { PlanningLayout } from './PlanningLayout';
 import { usePlanning } from '../../context/PlanningContext';
+import { GUARDIAN_LABEL } from '../../data/roleLabel';
 import { usePlanningNotifications } from '../../hooks/usePlanningNotifications';
 import { useNewsAccess } from '../../hooks/useNewsAccess';
 import { useVoteData } from '../../hooks/useVoteData';
@@ -185,7 +186,7 @@ export function PlanningDashboard() {
                             {currentUser?.name}
                         </h1>
                         <span className="px-3.5 py-1 rounded-full text-xs font-school uppercase tracking-wider bg-[#6F2B75]/40 border border-[#ECDDFD]/30 text-[#ECDDFD]">
-                            {isBureau ? 'Membre du Bureau' : isChef ? 'Chef de Projet' : 'Tuteur Actif'}
+                            {currentUser?.isGuardian && isBureau ? GUARDIAN_LABEL : isBureau ? 'Membre du Bureau' : isChef ? 'Chef de Projet' : 'Tuteur Actif'}
                         </span>
                     </div>
                 </motion.div>

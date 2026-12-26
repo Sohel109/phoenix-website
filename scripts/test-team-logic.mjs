@@ -206,3 +206,24 @@ test('un chef ne peut ni modifier un compte, ni envoyer des accès hors de ses p
     for (const userId of ['t1', 'b1', 'c47', 'inconnu']) assert.equal(h.call('teamSendAccess', { requesterId: 'c4', userId }).code, 'forbidden', userId);
     assert.equal(h.mailbox.length, 0);
 });
+
+test('Gardien du Phoenix : un seul, transmis par lui-même, avec tous les droits du Bureau', () => {
+    const h = fresh();
+    setBureau(h, 'b1', ['t1', 't2'], []);
+    const name = (requesterId, userId) => h.call('teamSetGuardian', { requesterId, userId });
+    assert.equal(h.call('teamGet', { requesterId: 'b1' }).guardianId, null);
+    assert.equal(name('c4', 'c4').code, 'forbidden');
+    assert.equal(name('b1', 'c4').code, 'invalid');
+    assert.equal(name('b1', 'b1').success, true);
+    const user = h.login('b1', 'x').user;
+    assert.deepEqual([user.role, user.isGuardian], ['bureau', true]);
+    assert.equal(h.login('t1', 'x').user.isGuardian, undefined);
+    assert.equal(name('t1', 't1').code, 'forbidden');
+    assert.equal(h.call('saveSiteContent', { requesterId: 't1', key: 'siteGuardian', value: 't1' }).success, false);
+    assert.equal(name('b1', 't1').success, true);
+    assert.equal(h.call('teamGet', { requesterId: 'b1' }).guardianId, 't1');
+    // S'il quitte le Bureau, il perd le grade et la place se libère.
+    setBureau(h, 'b1', [], ['t1']);
+    assert.equal(h.login('t1', 'x').user.isGuardian, undefined);
+    assert.equal(name('b1', 't2').success, true);
+});

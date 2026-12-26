@@ -21,6 +21,8 @@ export interface PlanningUser {
     password: string;
     role: UserRole;
     projectIds: number[];
+    /** Grade « Gardien du Phoenix » : un membre du Bureau qui gère le site. */
+    isGuardian?: boolean;
     /** Jeton de session signé remis par le script à la connexion (exigé par les actions de vote). */
     token?: string;
 }
@@ -648,6 +650,10 @@ export const removeTeamMemberApi = (requesterId: string, userId: string, token: 
 
 export const sendTeamAccessApi = (requesterId: string, userId: string, token: string) =>
     postTeamAction({ action: 'teamSendAccess', requesterId, userId, token });
+
+/** Donne ou transmet le grade « Gardien du Phoenix » à un membre du Bureau. */
+export const setGuardianApi = (requesterId: string, userId: string, token: string) =>
+    postTeamAction({ action: 'teamSetGuardian', requesterId, userId, token });
 
 /** Enregistre les cartes du Bureau de la page « Association ». */
 export async function savePublicBureauApi(requesterId: string, members: BureauMember[], token: string): Promise<ApiResult & { members?: BureauMember[] }> {

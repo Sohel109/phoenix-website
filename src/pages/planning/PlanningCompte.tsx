@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Clock, XCircle, AlertTriangle, User, ShieldCheck, KeyRound, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, Award, Sparkles, GraduationCap, CalendarPlus, Edit3, ExternalLink, BookOpen } from 'lucide-react';
 import { PlanningLayout } from './PlanningLayout';
 import { usePlanning } from '../../context/PlanningContext';
+import { roleLabel } from '../../data/roleLabel';
 import { projectsData } from '../../data/projectsData';
 import { getSlotDuration, getWeekStartDate } from '../../data/planningData';
 import { AttestationModal } from '../../components/planning/AttestationModal';
@@ -308,7 +309,7 @@ export function PlanningCompte() {
                             </span>
                             <span className="text-[#EC602B] text-xs">•</span>
                             <span className="px-3 py-0.5 rounded-full text-xs font-school uppercase tracking-wider bg-[#6F2B75]/40 border border-[#ECDDFD]/30 text-[#ECDDFD]">
-                                {isChef ? 'Chef de Projet' : currentUser.role === 'bureau' ? 'Bureau' : 'Tuteur'}
+                                {roleLabel(currentUser.role, currentUser.isGuardian)}
                             </span>
                         </div>
                         <h2 className="text-2xl sm:text-3xl font-display text-white tracking-wide">{currentUser.name}</h2>
