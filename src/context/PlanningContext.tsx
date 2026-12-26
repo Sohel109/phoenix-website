@@ -29,6 +29,7 @@ import type { TimeSlot } from '../data/planningData';
 import { slotsForWeek as mergeSlotsForWeek, cancelledForWeek as mergeCancelledForWeek, findSlot, extraSlots, type SessionChange } from '../data/sessionCalendar';
 import { canDeleteManualHour } from '../data/manualHoursRules';
 import { createLatestGate } from '../data/voteResponse';
+import { parseProjectChefs } from '../data/teamResponse';
 import type { EventAttendance } from '../data/planningData';
 
 // ─── Types d'heures manuelles et d'exemptions : définis dans planningData.ts, ré-exportés ici ───
@@ -71,6 +72,10 @@ interface PlanningContextType {
     allUsers: AssociationMember[];
     updateUserProject: (projectId: number) => Promise<{ success: boolean; message: string }>;
     getTutorsForProject: (projectId: number) => AssociationMember[];
+    /** Noms des chefs d'un projet : ceux du Sheet après une passation, sinon ceux écrits dans le site. */
+    chefsForProject: (projectId: number | undefined, fallback: string[]) => string[];
+    /** Relit la liste des membres (après un changement d'équipe). */
+    refreshUsers: () => Promise<void>;
     getWeekBookings: (weekKey: string, userId?: string) => Booking[];
     toggleAvailability: (slotId: string, weekKey: string) => void;
     validatePresence: (bookingId: string) => Promise<boolean>;
@@ -223,24 +228,36 @@ export function PlanningProvider({ children }: { children: React.ReactNode }) {
         return DEFAULT_ASSOCIATION_MEMBERS;
     });
 
-    useEffect(() => {
-        const API_URL = import.meta.env.VITE_API_URL || '';
-        fetch(`${API_URL}/api/login?action=listUsers`)
-            .then(res => res.json())
-            .then(data => {
-                if (data?.success && Array.isArray(data.users) && data.users.length > 0) {
-                    const cleaned: AssociationMember[] = data.users.map((u: any) => ({
-                        id: u.id,
-                        name: (u.name || '').replace(/\t/g, '').trim(),
-                        role: u.role || 'tuteur',
-                        projectIds: Array.isArray(u.projectIds) ? u.projectIds : (u.projectIds ? [Number(u.projectIds)] : [])
-                    }));
-                    setAllUsers(cleaned);
-                    localStorage.setItem('phoenix_all_users_v2', JSON.stringify(cleaned));
-                }
-            })
-            .catch(() => {});
+    // Chefs des projets modifiés depuis la page « Équipe » : ils remplacent les noms écrits dans le site.
+    const [projectChefs, setProjectChefs] = useState<Record<number, string[]>>({});
+
+    const refreshUsers = useCallback(async () => {
+        try {
+            const API_URL = import.meta.env.VITE_API_URL || '';
+            const res = await fetch(`${API_URL}/api/login?action=listUsers`);
+            const data = await res.json();
+            if (!data?.success || !Array.isArray(data.users) || data.users.length === 0) return;
+            const cleaned: AssociationMember[] = data.users.map((u: { id: string; name?: string; role?: string; projectIds?: number[] | string }) => ({
+                id: u.id,
+                name: (u.name || '').replace(/\t/g, '').trim(),
+                role: u.role || 'tuteur',
+                projectIds: Array.isArray(u.projectIds) ? u.projectIds : (u.projectIds ? [Number(u.projectIds)] : [])
+            }));
+            setAllUsers(cleaned);
+            setProjectChefs(parseProjectChefs(data.projectChefs));
+            localStorage.setItem('phoenix_all_users_v2', JSON.stringify(cleaned));
+        } catch { /* hors ligne : la dernière liste connue reste affichée */ }
     }, []);
+
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- la mise à jour n'a lieu qu'après la réponse du serveur
+        void refreshUsers();
+    }, [refreshUsers]);
+
+    const chefsForProject = useCallback((projectId: number | undefined, fallback: string[]): string[] => {
+        const names = projectId === undefined ? undefined : projectChefs[projectId];
+        return names && names.length > 0 ? names : fallback;
+    }, [projectChefs]);
 
     // ── Heures manuelles et membres renouvelants : enregistrés dans le Sheet, le serveur vérifie jeton et rôle ──
     const hoursUserId = currentUser?.id;
@@ -752,7 +769,7 @@ export function PlanningProvider({ children }: { children: React.ReactNode }) {
         <PlanningContext.Provider value={{
             currentUser, login, logout,
             bookings, allUsers, getWeekBookings,
-            updateUserProject, getTutorsForProject,
+            updateUserProject, getTutorsForProject, chefsForProject, refreshUsers,
             toggleAvailability, validatePresence, markAbsent, resetValidation, placeMembers, unplaceMember,
             sessionChanges, slotsForWeek, cancelledSlotsForWeek, allSlots, slotById, addSession, cancelSession, restoreSession,
             currentWeekKey, setCurrentWeekKey,

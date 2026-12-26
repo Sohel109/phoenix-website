@@ -4,7 +4,7 @@ import { Printer, Download, X, ShieldCheck, Award, AlertCircle, Clock, Loader2, 
 import type { PlanningUser, Booking } from '../../data/planningData';
 import { getSlotDuration } from '../../data/planningData';
 import { projectsData } from '../../data/projectsData';
-import { getBureauPresident } from '../../data/teamData';
+import { fetchBureauMembers, getBureauPresident } from '../../data/teamData';
 import { usePlanning } from '../../context/PlanningContext';
 import { getAcademicYear } from '../../utils/academicYear';
 
@@ -36,7 +36,8 @@ export function AttestationModal({ user, bookings, onClose }: AttestationModalPr
         };
 
         window.addEventListener('keydown', handleKeyDown);
-        setPresident(getBureauPresident());
+        // Le président signe l'attestation : on relit le Bureau en place, sans dépendre d'une visite de la page Association.
+        void fetchBureauMembers().then(() => setPresident(getBureauPresident()));
 
         return () => {
             document.body.style.overflow = originalOverflow;

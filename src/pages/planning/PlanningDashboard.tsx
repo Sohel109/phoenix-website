@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Calendar, CalendarCheck, User, CheckSquare, FileText, Sparkles, Bell, Globe, ArrowRight, Award, ClipboardCheck, Cookie, Newspaper } from 'lucide-react';
+import { Calendar, CalendarCheck, User, CheckSquare, FileText, Sparkles, Bell, Globe, ArrowRight, Award, ClipboardCheck, Cookie, Newspaper, UserCog } from 'lucide-react';
 import { PlanningLayout } from './PlanningLayout';
 import { usePlanning } from '../../context/PlanningContext';
 import { usePlanningNotifications } from '../../hooks/usePlanningNotifications';
@@ -114,6 +114,15 @@ const cards: DashCard[] = [
         chefOnly: true,
     },
     {
+        icon: <UserCog size={26} />,
+        label: 'Équipe',
+        description: 'Confiez un projet, gérez le Bureau et les comptes',
+        to: '/planning/equipe',
+        gradient: 'from-[#83338A] to-[#EC602B]',
+        section: 'gestion',
+        chefOnly: true,
+    },
+    {
         icon: <CheckSquare size={26} />,
         label: 'Valider les événements',
         description: 'Présences SimONU, JEDC, Olympiades...',
@@ -146,6 +155,9 @@ export function PlanningDashboard() {
         // Les tuteurs font l'appel des séances où ils sont inscrits : l'entrée va dans leur activité, pas dans la gestion.
         if (c.to === '/planning/presences-enfants' && !isChef && !isBureau) {
             return { ...c, section: 'activite' as const, description: "Faites l'appel des séances où vous êtes inscrit" };
+        }
+        if (c.to === '/planning/equipe' && !isBureau) {
+            return { ...c, description: 'Ajoutez un membre, confiez votre projet' };
         }
         return c;
     });

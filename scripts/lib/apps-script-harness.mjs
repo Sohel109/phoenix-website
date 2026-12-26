@@ -182,8 +182,8 @@ export function loadScript(options) {
                 };
             },
         },
-        GmailApp: { sendEmail: (to, subject) => { mailbox.push({ to, subject }); }, getAliases: () => [] },
-        MailApp: { sendEmail: (m) => { mailbox.push({ to: m.to, subject: m.subject }); }, getRemainingDailyQuota: () => 100 },
+        GmailApp: { sendEmail: (to, subject, body) => { if (options.mailBroken) throw new Error('Quota'); mailbox.push({ to, subject, body }); }, getAliases: () => [] },
+        MailApp: { sendEmail: (m) => { if (options.mailBroken) throw new Error('Quota'); mailbox.push({ to: m.to, subject: m.subject, body: m.body }); }, getRemainingDailyQuota: () => 100 },
         // Cache de script : les valeurs expirent selon l'horloge simulée (state.nowMs).
         CacheService: {
             getScriptCache: () => ({

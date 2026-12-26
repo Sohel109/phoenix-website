@@ -9,8 +9,9 @@ import {
     setNewsPublishedApi,
     uploadNewsPhotoApi,
 } from '../../data/planningData';
-import { fitWithin, type AdminArticle } from '../../data/news';
+import { type AdminArticle } from '../../data/news';
 import { projects } from '../../data/projects';
+import { fileToJpeg } from '../../utils/fileToJpeg';
 
 interface NewsEditorProps {
     article: AdminArticle | null;
@@ -26,29 +27,6 @@ const MAX_PHOTOS = 6;
 
 const inputClass = 'w-full px-4 py-2.5 rounded-xl bg-[#1F0422]/70 text-white border border-[#6F2B75]/40 text-sm placeholder:text-[#ECDDFD]/35 focus:outline-none focus:border-[#EC602B]';
 const smallButton = 'inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-school text-xs uppercase tracking-wider border transition-all disabled:opacity-60';
-
-/** Lit une image choisie et la réduit à 1600 px sur son plus grand côté, sans recadrage (JPEG). */
-async function toNewsJpeg(file: File): Promise<string> {
-    const url = URL.createObjectURL(file);
-    try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const image = new Image();
-            image.onload = () => resolve(image);
-            image.onerror = () => reject(new Error('Image illisible'));
-            image.src = url;
-        });
-        const { outW, outH } = fitWithin(img.naturalWidth, img.naturalHeight);
-        const canvas = document.createElement('canvas');
-        canvas.width = outW;
-        canvas.height = outH;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Image illisible');
-        context.drawImage(img, 0, 0, outW, outH);
-        return canvas.toDataURL('image/jpeg', 0.85);
-    } finally {
-        URL.revokeObjectURL(url);
-    }
-}
 
 type Busy = null | 'save' | 'publish' | 'unpublish' | 'delete' | 'photo';
 
@@ -197,7 +175,7 @@ export function NewsEditor({ article, requesterId, token, onClose, onChanged }: 
             }
             let dataUrl: string;
             try {
-                dataUrl = await toNewsJpeg(file);
+                dataUrl = await fileToJpeg(file);
             } catch {
                 setError(`« ${file.name} » n'est pas une image lisible.`);
                 continue;

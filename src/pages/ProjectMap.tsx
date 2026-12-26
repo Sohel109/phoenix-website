@@ -4,6 +4,7 @@ import { Icon, type LatLngExpression } from 'leaflet';
 import { MapPin, Users, ArrowLeft, Navigation, ArrowUpRight } from 'lucide-react';
 import { projectsData, projectTypeColors, projectTypeLabels } from '../data/projectsData';
 import { useNavigate, Link } from 'react-router-dom';
+import { usePlanning } from '../context/PlanningContext';
 import { SEO } from '../components/common/SEO';
 import { MaskingTape } from '../components/common/HandDrawnElements';
 import 'leaflet/dist/leaflet.css';
@@ -40,6 +41,7 @@ const mapBreadcrumbSchema = {
 };
 
 export function ProjectMap() {
+    const { chefsForProject } = usePlanning();
     const navigate = useNavigate();
     const marseilleCenter: LatLngExpression = [43.2965, 5.3698]; // Centre de Marseille
 
@@ -191,7 +193,7 @@ export function ProjectMap() {
                                             <div className="text-xs text-slate-600">
                                                 <span className="font-school font-bold uppercase tracking-wider text-phoenix-dark text-[11px]">Chefs de projet :</span>
                                                 <br />
-                                                {project.chefs.join(' & ')}
+                                                {chefsForProject(project.id, project.chefs).join(' & ')}
                                             </div>
                                         </div>
 

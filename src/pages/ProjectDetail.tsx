@@ -59,9 +59,10 @@ export function ProjectDetail() {
     const project = projects.find(p => p.id === resolvedId);
 
     const [isTutorsOpen, setIsTutorsOpen] = useState(false);
-    const { getTutorsForProject } = usePlanning();
+    const { getTutorsForProject, chefsForProject } = usePlanning();
 
     const numericProjectId = project ? projectIdToNumeric[project.id] : undefined;
+    const chefs = chefsForProject(numericProjectId, project?.chefs ?? []);
     const projectTutors = numericProjectId ? getTutorsForProject(numericProjectId) : [];
     const sortedTutors = [...projectTutors].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 
@@ -212,7 +213,7 @@ export function ProjectDetail() {
                         <div className="flex flex-wrap items-center gap-2 mb-6">
                             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#ECDDFD]/60 border border-[#ECDDFD] text-[#2A082D] text-xs sm:text-sm font-school font-bold shadow-soft">
                                 <UserCheck size={16} className="text-[#EC602B] shrink-0" />
-                                <span>{project.chefs.length > 1 ? 'Chefs de projet :' : 'Chef de projet :'} <strong className="text-[#6F2B75]">{project.chefs.join(' & ')}</strong></span>
+                                <span>{chefs.length > 1 ? 'Chefs de projet :' : 'Chef de projet :'} <strong className="text-[#6F2B75]">{chefs.join(' & ')}</strong></span>
                             </div>
                         </div>
 
@@ -251,10 +252,10 @@ export function ProjectDetail() {
                             <div className="bg-white border border-[#6F2B75]/15 rounded-organic-sm p-5 flex flex-col justify-between shadow-phoenix-colored hover:shadow-phoenix-colored-lg hover:-translate-y-1 transition-all duration-200">
                                 <div className="flex items-center gap-2 text-xs font-school font-bold uppercase tracking-wider text-[#6F2B75] mb-2">
                                     <UserCheck size={15} />
-                                    <span>{project.chefs.length > 1 ? 'Chefs de projet' : 'Chef de projet'}</span>
+                                    <span>{chefs.length > 1 ? 'Chefs de projet' : 'Chef de projet'}</span>
                                 </div>
                                 <div className="space-y-0.5">
-                                    {project.chefs.map((chef, idx) => (
+                                    {chefs.map((chef, idx) => (
                                         <p key={idx} className="text-sm font-bold text-[#2A082D] leading-snug">
                                             {chef}
                                         </p>
@@ -314,15 +315,15 @@ export function ProjectDetail() {
                                     </div>
                                     <div>
                                         <span className="text-[11px] font-school font-bold uppercase tracking-wider text-[#6F2B75] block mb-0.5">
-                                            {project.chefs.length > 1 ? 'Chefs de projet responsables' : 'Chef de projet responsable'}
+                                            {chefs.length > 1 ? 'Chefs de projet responsables' : 'Chef de projet responsable'}
                                         </span>
                                         <h3 className="text-base sm:text-lg font-display text-[#2A082D]">
-                                            {project.chefs.join(' & ')}
+                                            {chefs.join(' & ')}
                                         </h3>
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                    {project.chefs.map((chef, idx) => (
+                                    {chefs.map((chef, idx) => (
                                         <span key={idx} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECDDFD] text-[#6F2B75] font-school font-bold text-xs shadow-soft border border-[#6F2B75]/10">
                                             <span className="w-2 h-2 rounded-full bg-[#EC602B] shrink-0"></span>
                                             <span>{chef}</span>

@@ -14,6 +14,23 @@ const GITHUB_REPO = process.env.GITHUB_REPO || 'phoenix-website';
 const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
 
 const ALLOWED_FOLDERS = new Set(['poles', 'team']);
+// Pas de SVG : ce format peut contenir du code.
+const ALLOWED_EXTENSIONS = new Set(['jpg', 'png', 'webp', 'gif', 'avif']);
+
+/** Le script Google vérifie la session et relit le rôle dans le Sheet : seul le Bureau peut écrire dans le dépôt. */
+async function isBureau(requesterId, token) {
+    if (!requesterId || !token) return false;
+    const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbyyMsp23ni8GWsIVXrj8xuBpjLLNgqRsxlsyEBWmQt4xAlKDBHzLqXtKW5vAdzMESMeXg/exec";
+    const envUrl = process.env.GOOGLE_APPS_SCRIPT_URL;
+    const GOOGLE_APPS_SCRIPT_URL = (envUrl && !envUrl.includes('...')) ? envUrl : DEFAULT_URL;
+    const response = await fetch(GOOGLE_APPS_SCRIPT_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'teamGet', requesterId, token }),
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    });
+    const data = await response.json();
+    return data.success === true && data.isBureau === true;
+}
 
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Credentials', true);
@@ -39,7 +56,7 @@ export default async function handler(req, res) {
     }
 
     try {
-        const { dataUrl, folder, id } = req.body;
+        const { dataUrl, folder, id, requesterId, token: sessionToken } = req.body;
 
         if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
             return res.status(400).json({ success: false, error: 'dataUrl manquant ou invalide (attendu: data:image/...;base64,...)' });
@@ -54,12 +71,18 @@ export default async function handler(req, res) {
         }
         let ext = match[1].toLowerCase();
         if (ext === 'jpeg') ext = 'jpg';
-        if (ext === 'svg+xml') ext = 'svg';
+        if (!ALLOWED_EXTENSIONS.has(ext)) {
+            return res.status(400).json({ success: false, error: "Format d'image non accepté (JPG, PNG, WebP, GIF ou AVIF)." });
+        }
         const base64Content = match[2];
 
         // ~5 Mo max en base64 (limite raisonnable pour une photo de profil)
         if (base64Content.length > 7_000_000) {
             return res.status(400).json({ success: false, error: 'Image trop volumineuse (5 Mo max).' });
+        }
+
+        if (!(await isBureau(requesterId, sessionToken))) {
+            return res.status(403).json({ success: false, error: 'Action réservée au Bureau. Reconnectez-vous si votre session a expiré.' });
         }
 
         const safeId = (id || 'photo').toString().replace(/[^a-zA-Z0-9-_]/g, '') || 'photo';
