@@ -1,0 +1,60 @@
+name: Mettre à jour le script Google
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - google-apps-script.js
+      - scripts/deploy-apps-script.mjs
+      - .github/workflows/apps-script.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-script
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Tests
+        run: npm run test:vote
+
+      - name: Vérifier que les secrets sont renseignés
+        id: secrets
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          if [ -n "$CLASPRC_JSON" ] && [ -n "$APPS_SCRIPT_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Script Google NON mis à jour : secrets CLASPRC_JSON et APPS_SCRIPT_ID absents (voir docs/guide-script-automatique.md)."
+          fi
+
+      - name: Installer clasp
+        if: steps.secrets.outputs.ready == 'true'
+        run: npm install --global --ignore-scripts @google/clasp@3.4.1
+
+      - name: Mettre en ligne
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          (umask 077 && printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json")
+          unset CLASPRC_JSON
+          node scripts/deploy-apps-script.mjs

@@ -218,7 +218,7 @@ export function Association() {
             const res = await fetch('/api/upload-image', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ dataUrl: person.photo, folder, id: person.id }),
+                body: JSON.stringify({ dataUrl: person.photo, folder, id: person.id, requesterId: currentUser?.id, token: currentUser?.token }),
             });
             if (res.ok) {
                 const data = await res.json();
