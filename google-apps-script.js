@@ -3731,7 +3731,7 @@ var PUBLIC_BUREAU_KEY = 'bureauMembers';
 // Projets dont les chefs ont été changés depuis le site : pour ceux-là, les pages publiques affichent les noms du Sheet.
 // Les autres gardent les noms écrits dans le site tant que personne n'a fait de passation.
 var MANAGED_CHEFS_KEY = 'projectChefsManaged';
-// « Gardien du Phoenix » : grade d'une seule personne, la gérante ou le gérant du site. Son rôle reste « bureau » dans le
+// « Architecte du site » : grade d'une seule personne, la gérante ou le gérant du site. Son rôle reste « bureau » dans le
 // Sheet, donc tous les droits du Bureau s'appliquent d'office, y compris ceux qui seront ajoutés plus tard.
 var SITE_GUARDIAN_KEY = 'siteGuardian';
 

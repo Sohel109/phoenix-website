@@ -20,7 +20,7 @@ export interface TeamData {
     /** Projets dont le demandeur peut changer les chefs. */
     projectIds: number[];
     members: TeamMember[];
-    /** Membre qui a le grade « Gardien du Phoenix », ou null. */
+    /** Membre qui a le grade « Architecte du site », ou null. */
     guardianId: string | null;
 }
 

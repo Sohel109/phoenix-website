@@ -207,7 +207,7 @@ test('un chef ne peut ni modifier un compte, ni envoyer des accès hors de ses p
     assert.equal(h.mailbox.length, 0);
 });
 
-test('Gardien du Phoenix : un seul, transmis par lui-même, avec tous les droits du Bureau', () => {
+test('Architecte du site : un seul, transmis par lui-même, avec tous les droits du Bureau', () => {
     const h = fresh();
     setBureau(h, 'b1', ['t1', 't2'], []);
     const name = (requesterId, userId) => h.call('teamSetGuardian', { requesterId, userId });
